@@ -963,6 +963,8 @@ def sort(
     Args:
         array: Input array.
         axis: Axis along which to sort, or ``None`` for the flattened array.
+        stable: Boolean specifying whether a stable sort should be used. Default=True.
+        descending: boolean specifying whether to sort in descending order. Default=False.
         kind: Sorting algorithm to use.
         order: Field name for structured arrays.
 
@@ -1099,7 +1101,7 @@ def count_nonzero(a: NamedArrayLike, axis: AxisSelection | None = None, keepdims
     """Return the number of nonzero elements along a given axis.
 
     Args:
-        array: input array.
+        a: input array.
         axis: Axis along which the number of nonzeros are counted. If None, counts within the full array.
         keepdims: bool, default=False. If true, reduced axes are left in the result with size 1.
 

@@ -275,7 +275,7 @@ def gammainccinv(a: NamedArrayLike, y: NamedArrayLike) -> NamedArray:
 
     Args:
         a: Shape parameter. Real-valued and positive.
-        x: Target value of :math:`Q(a, \cdot)`. Real-valued, in the range ``[0, 1]``.
+        y: Target value of :math:`Q(a, \cdot)`. Real-valued, in the range ``[0, 1]``.
 
     Returns:
         A ``NamedArray`` containing the inverse, broadcast to the common axes of ``a`` and ``x``.
@@ -836,6 +836,7 @@ def bessel_jn(z: NamedArrayLike, axis: AxisLike, *, v: int, n_iter: int = 50) ->
 
     Args:
         z: Real-valued input array or scalar.
+        axis: The output axis.
         v: Maximum order of the Bessel function. Keyword-only, and must be a static integer.
         n_iter: Number of iterations of the recurrence used to compute the values. Larger values improve accuracy
             for large ``|z|``. Defaults to ``50``.

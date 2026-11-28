@@ -23,7 +23,7 @@ def array(
     """Convert an object into a `NamedArray`
 
     Args:
-        a: an object that is convertiable to a ``NamedArray``. This includes JAX arrays, NumPy arrays, Python scalars,
+        a: an object that is convertible to a ``NamedArray``. This includes JAX arrays, NumPy arrays, Python scalars,
             Python collections like lists and tuples, objects with a ``__jax_array__`` method, and objects supporting
             the Python buffer protocol.
         shape: the shape of the resulting ``NamedArray``. This can be specified as a sequence of ``Axis`` objects, a
@@ -60,7 +60,7 @@ def asnamedarray(
     """Convert an object into a ``NamedArray``. Alias for :func:`array`.
 
     Args:
-        a: an object that is convertiable to a ``NamedArray``. This includes JAX arrays, NumPy arrays, Python scalars,
+        a: an object that is convertible to a ``NamedArray``. This includes JAX arrays, NumPy arrays, Python scalars,
             Python collections like lists and tuples, objects with a ``__jax_array__`` method, and objects supporting
             the Python buffer protocol.
         shape: the shape of the resulting ``NamedArray``. This can be specified as a sequence of ``Axis`` objects, a
