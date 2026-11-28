@@ -25,7 +25,7 @@ def wrap_axiswise_call(fn: Callable, single_axis_only: bool = False) -> Callable
     """
 
     def wrapped_axiswise_fn(
-        a: NamedArrayLike, axis: AxisSelection = (), where: NamedArrayLike | None = None, **kwargs
+        a: NamedArrayLike, axis: AxisSelection | None = None, where: NamedArrayLike | None = None, **kwargs
     ) -> NamedArray:
         named = util.ensure_named(f"{getattr(fn, '__name__', 'function')}", a)
 
@@ -104,7 +104,7 @@ def wrap_reduction_call(
 def _reduce_one_leaf(
     fn: Callable,
     a: NamedArray,
-    axis: AxisSelection,
+    axis: AxisSelection | None,
     initial: NamedArrayLike | None,
     where: NamedArrayLike | None,
     single_axis_only: bool,
