@@ -25,6 +25,7 @@ from ainmax._src.typing import (
     NamedArray,
     NamedArrayLike,
 )
+from ainmax._src.util import default_floating_dtype
 
 
 def zeros(
@@ -662,8 +663,8 @@ def delta(
     The result equals 1 where all selected axes share the same index and 0 elsewhere.
 
     Args:
-        shape: The output shape.
-        axes: The axes to compare for equality. Defaults to all axes.
+        shape: The output shape. Must be of length 2 or longer.
+        axes: The axes to compare for equality. Defaults to all axes in `shape`.
         dtype: Optional dtype of the output. Defaults to ``float32``.
         out_sharding: Optional sharding specification for the output array.
 
@@ -685,7 +686,7 @@ def delta(
     eyes = [i1 == i2 for i1, i2 in zip(iotas[:-1], iotas[1:])]
     result = reduce(operator.and_, eyes)
 
-    new_dtype = jnp.float32 if dtype is None else dtype
+    new_dtype = default_floating_dtype().floating if dtype is None else dtype
     casted_result = eqx.tree_at(lambda m: m.array, result, replace_fn=lambda x: jnp.astype(x, new_dtype))
     from ainmax._src.feidhm.operations import broadcast_to
 

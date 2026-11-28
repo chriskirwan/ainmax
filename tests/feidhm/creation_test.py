@@ -458,8 +458,10 @@ class TestDelta:
         res = delta({"x": 3, "y": 3}, ("x", "y"))
         assert_named(res, (Axis(3, "x"), Axis(3, "y")), jnp.eye(3))
 
-    def test_default_dtype_is_float32(self):
-        assert delta({"x": 2, "y": 2}, ("x", "y")).array.dtype == jnp.float32
+    @pytest.mark.parametrize(("x64", "expected"), [(False, jnp.float32), (True, jnp.float64)])
+    def test_default_dtype_follows_x64_config(self, x64, expected):
+        with jax.enable_x64(x64):
+            assert delta({"x": 2, "y": 2}, ("x", "y")).dtype == expected
 
     def test_explicit_dtype(self):
         assert delta({"x": 2, "y": 2}, ("x", "y"), dtype=jnp.int32).array.dtype == jnp.int32
