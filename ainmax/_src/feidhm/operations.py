@@ -378,7 +378,7 @@ def _resolve_pad_width(val: PadValue) -> tuple[int, int]:
     if isinstance(val, int):
         if val < 0:
             raise ValueError(f"Pad width must be non-negative, got {val}")
-        return (val, val)
+        return val, val
     else:
         lo, hi = val
         if lo < 0 or hi < 0:
