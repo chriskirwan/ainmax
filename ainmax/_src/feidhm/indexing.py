@@ -65,7 +65,7 @@ def _expand_positional_key(
     concrete: list[AxisIndex | Array | None] = []
     n_consuming = 0
     for i, k in enumerate(key):
-        if k is Ellipsis:
+        if isinstance(k, EllipsisType):
             if ellipsis_pos is not None:
                 raise IndexError(f"{fn_name}: only one Ellipsis (`...`) is allowed.")
             ellipsis_pos = i
