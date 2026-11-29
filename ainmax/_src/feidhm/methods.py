@@ -6,7 +6,7 @@ from jax.sharding import Sharding
 from jax.typing import DTypeLike
 
 from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import AxisLike, AxisSelection, AxisSelector, AxisShape
+from ainmax._src.axis import Axis, AxisLike, AxisSelection, AxisSelector, AxisShape
 from ainmax._src.feidhm import constructors, indexing, operations, reductions, tensor_contractions, ufuncs, util
 from ainmax._src.sharding import device_put, ShardingLike
 from ainmax._src.typing import NamedArray, NamedArrayLike, ScalarLike
@@ -101,8 +101,8 @@ def _contains(self: NamedArray, other: NamedArrayLike) -> NamedArray:
     return reductions.any(self == query)
 
 
-def _copy(self) -> NamedArray:
-    raise NotImplementedError()
+def _copy(self, order: str = "K") -> NamedArray:
+    return operations.copy(self, order=order)
 
 
 def _cumprod(self: NamedArray, axis: AxisLike, dtype: DTypeLike | None = None) -> NamedArray:
@@ -180,8 +180,13 @@ def _min(
     return reductions.min(self, axis, keepdims, initial, where)
 
 
-def _nonzero(self: NamedArray, *, size: int | None = None, fill_value: NamedArrayLike | None = None) -> NamedArray:
-    raise NotImplementedError()
+def _nonzero(
+    self: NamedArray,
+    *,
+    size: int | Axis | None = None,
+    fill_value: NamedArrayLike | tuple[NamedArrayLike, ...] | None = None,
+) -> tuple[NamedArray, ...]:
+    return operations.nonzero(self, size=size, fill_value=fill_value)
 
 
 def _prod(

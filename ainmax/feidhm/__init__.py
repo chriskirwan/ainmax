@@ -1,3 +1,20 @@
+from numpy import (
+    complexfloating as complexfloating,
+    e as e,
+    euler_gamma as euler_gamma,
+    floating as floating,
+    inexact as inexact,
+    inf as inf,
+    integer as integer,
+    iterable as iterable,
+    nan as nan,
+    newaxis as newaxis,
+    number as number,
+    pi as pi,
+    signedinteger as signedinteger,
+    unsignedinteger as unsignedinteger,
+)
+
 from ainmax._src.feidhm.constructors import (
     array as array,
     asnamedarray as asnamedarray,
@@ -78,6 +95,7 @@ from ainmax._src.feidhm.operations import (
     moveaxis as moveaxis,
     nan_to_num as nan_to_num,
     ndim as ndim,
+    nonzero as nonzero,
     packbits as packbits,
     pad as pad,
     ravel as ravel,
