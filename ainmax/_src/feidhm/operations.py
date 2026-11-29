@@ -1556,7 +1556,7 @@ def where(
         ``NamedArray`` index arrays (one-argument form).
     """
     if x is None and y is None:
-        return _where_indices(condition, size, fill_value)
+        return nonzero(condition, size=size, fill_value=fill_value)
 
     if x is None or y is None:
         raise ValueError("where: either both or neither of `x` and `y` must be provided")
@@ -1569,27 +1569,53 @@ def where(
     return constructors.array(jax_array, x.axes)
 
 
-def _where_indices(condition: NamedArrayLike, size: int | Axis | None, fill_value: Any) -> tuple[NamedArray, ...]:
-    """Return index arrays for the true positions of a boolean condition."""
-    cond = util.ensure_named("where", condition)
-    if cond.ndim == 0:
-        raise ValueError("where: the one-argument form is not defined for zero-dimensional conditions")
+def nonzero(
+    a: NamedArrayLike,
+    *,
+    size: int | Axis | None = None,
+    fill_value: NamedArrayLike | tuple[NamedArrayLike, ...] | None = None,
+) -> tuple[NamedArray, ...]:
+    """Return indices of nonzero elements of an array.
+
+    Axis sizes are static in ainmax, so the number of nonzero elements must be known when the result is built.
+    Outside of `jax.jit` it is computed from ``a`` when ``size`` is omitted; inside `jax.jit` pass ``size``.
+
+    Args:
+        a: Array whose nonzero-element indices are returned.
+        size: Static length of the index axis, as an int (anonymous axis) or an `Axis` (to also name it).
+            Surplus nonzero elements are dropped; missing slots are filled with ``fill_value``.
+        fill_value: Index used to pad up to ``size``: a scalar, or one scalar per axis of ``a``. Defaults to 0.
+
+    Returns:
+        A tuple of integer ``NamedArray`` index arrays, one per axis of ``a`` (in ``a.axes`` order), each
+        with a single new axis enumerating the nonzero elements.
+    """
+    a = util.ensure_named("nonzero", a)
+    if a.ndim == 0:
+        raise ValueError("nonzero: not defined for zero-dimensional arrays")
 
     if isinstance(size, Axis):
         index_axis = size
     else:
         if size is None:
             try:
-                size = int(jnp.count_nonzero(cond.array))
+                size = int(jnp.count_nonzero(a.array))
             except jax.errors.ConcretizationTypeError as err:
-                raise ValueError("where: pass an explicit `size` when calling under `jax.jit`") from err
+                raise ValueError("nonzero: pass an explicit `size` when calling under `jax.jit`") from err
         elif isinstance(size, bool) or not isinstance(size, int):
-            raise TypeError(f"where: `size` must be an int or Axis, got {type(size).__name__}")
+            raise TypeError(f"nonzero: `size` must be an int or Axis, got {type(size).__name__}")
         if size < 1:
-            raise ValueError(f"where: result would have {size} elements; axes must be non-empty")
+            raise ValueError(f"nonzero: result would have {size} elements; axes must be non-empty")
         index_axis = Axis(size)
 
-    indices = jnp.nonzero(cond.array, size=index_axis.size, fill_value=fill_value)
+    fill_value_array: Array | tuple[Array, ...] | None = None
+    if fill_value is not None:
+        if isinstance(fill_value, tuple):
+            fill_value_array = tuple(util.ensure_named("nonzero", v).array for v in fill_value)
+        else:
+            fill_value_array = util.ensure_named("nonzero", fill_value).array
+
+    indices = jnp.nonzero(a.array, size=index_axis.size, fill_value=fill_value_array)
     return tuple(constructors.array(i, (index_axis,)) for i in indices)
 
 
