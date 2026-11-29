@@ -29,6 +29,7 @@ from ainmax._src.feidhm.operations import (
     isclose,
     iscomplex,
     iscomplexobj,
+    nonzero,
     pad,
     ravel,
     rename,
@@ -1252,6 +1253,124 @@ class TestWhere:
         picked = tuple(i.array for i in idx)
         assert bool(mask[picked].all())
         assert idx[0].array.shape == (int(mask.sum()),)
+
+
+class TestNonzero:
+    def test_matches_jnp_nonzero(self, mat):
+        rows, cols = nonzero(mat)
+        exp_rows, exp_cols = jnp.nonzero(mat.array)
+        assert rows.axes == cols.axes == (Axis(11),)  # arange(12) has 11 nonzeros
+        np.testing.assert_array_equal(rows.array, exp_rows)
+        np.testing.assert_array_equal(cols.array, exp_cols)
+
+    def test_works_on_numeric_input_not_just_bool(self):
+        a = array(jnp.array([0.0, 2.5, 0.0, -1.0]), (Axis(4, "x"),))
+        (idx,) = nonzero(a)
+        assert_named(idx, (Axis(2),), jnp.array([1, 3]))
+
+    def test_returns_one_index_array_per_axis(self):
+        a = array(jnp.zeros((2, 3, 4)).at[1, 2, 3].set(1.0), (Axis(2, "a"), Axis(3, "b"), Axis(4, "c")))
+        idx = nonzero(a)
+        assert isinstance(idx, tuple)
+        assert [int(i.array[0]) for i in idx] == [1, 2, 3]
+
+    def test_accepts_plain_jax_array(self):
+        (idx,) = nonzero(jnp.array([0, 1, 1]))
+        np.testing.assert_array_equal(idx.array, jnp.array([1, 2]))
+
+    def test_result_dtype_is_integer(self, mat):
+        rows, _ = nonzero(mat)
+        assert jnp.issubdtype(rows.dtype, jnp.integer)
+
+    # --- size ---
+
+    def test_size_int_gives_anonymous_axis(self, mat):
+        rows, cols = nonzero(mat, size=4)
+        assert rows.axes == cols.axes == (Axis(4),)
+
+    def test_size_axis_names_the_index_axis(self, mat):
+        rows, cols = nonzero(mat > 8, size=Axis(3, "hits"))
+        assert rows.axes == cols.axes == (Axis(3, "hits"),)
+
+    def test_size_truncates_surplus(self, mat):
+        rows, cols = nonzero(mat, size=2)
+        np.testing.assert_array_equal(rows.array, jnp.array([0, 0]))
+        np.testing.assert_array_equal(cols.array, jnp.array([1, 2]))
+
+    def test_size_pads_with_default_zero(self, mat):
+        rows, cols = nonzero(mat > 8, size=5)
+        np.testing.assert_array_equal(rows.array, jnp.array([2, 2, 2, 0, 0]))
+        np.testing.assert_array_equal(cols.array, jnp.array([1, 2, 3, 0, 0]))
+
+    def test_scalar_fill_value(self, mat):
+        rows, cols = nonzero(mat > 8, size=5, fill_value=-1)
+        np.testing.assert_array_equal(rows.array, jnp.array([2, 2, 2, -1, -1]))
+        np.testing.assert_array_equal(cols.array, jnp.array([1, 2, 3, -1, -1]))
+
+    def test_named_array_fill_value(self, mat):
+        # regression: the old where-path passed fill_value straight to jnp.nonzero
+        fv = array(jnp.array(-7), ())
+        rows, _ = nonzero(mat > 8, size=4, fill_value=fv)
+        assert int(rows.array[-1]) == -7
+
+    def test_per_axis_fill_value_tuple(self, mat):
+        rows, cols = nonzero(mat > 8, size=4, fill_value=(-1, -2))
+        assert int(rows.array[-1]) == -1
+        assert int(cols.array[-1]) == -2
+
+    def test_under_jit_with_int_size(self, mat):
+        rows, cols = jax.jit(lambda m: nonzero(m > 8, size=3))(mat)
+        np.testing.assert_array_equal(rows.array, jnp.array([2, 2, 2]))
+        np.testing.assert_array_equal(cols.array, jnp.array([1, 2, 3]))
+
+    def test_under_jit_with_axis_size(self, mat):
+        rows, _ = jax.jit(lambda m: nonzero(m > 8, size=Axis(3, "hits")))(mat)
+        assert rows.axes == (Axis(3, "hits"),)
+
+    def test_under_jit_without_size_raises(self, mat):
+        with pytest.raises(ValueError, match="explicit `size`"):
+            jax.jit(lambda m: nonzero(m))(mat)
+
+    def test_nothing_nonzero_raises(self, mat):
+        with pytest.raises(ValueError, match="non-empty"):
+            nonzero(mat * 0)
+
+    def test_size_zero_raises(self, mat):
+        with pytest.raises(ValueError, match="non-empty"):
+            nonzero(mat, size=0)
+
+    def test_scalar_input_raises(self):
+        with pytest.raises(ValueError, match="zero-dimensional"):
+            nonzero(array(jnp.array(1.0), ()))
+
+    @pytest.mark.parametrize("size", [1.5, True, "3"])
+    def test_non_integer_size_raises(self, mat, size):
+        with pytest.raises(TypeError, match="`size` must be an int or Axis"):
+            nonzero(mat, size=size)
+
+    def test_where_one_argument_form_delegates(self, mat):
+        cond = array(mat.array > 8, mat.axes)
+        for w, n in zip(where(cond, size=5, fill_value=-1), nonzero(cond, size=5, fill_value=-1)):
+            assert w.axes == n.axes
+            np.testing.assert_array_equal(w.array, n.array)
+
+    @given(named_arrays(min_dims=1, max_dims=3))
+    def test_indices_point_at_nonzero_entries(self, a):
+        mask = a.array != 0
+        assume(bool(mask.any()))
+        idx = nonzero(a)
+        assert len(idx) == a.ndim
+        picked = tuple(i.array for i in idx)
+        assert bool(mask[picked].all())
+        assert idx[0].array.shape == (int(mask.sum()),)
+
+    @given(named_arrays(min_dims=1, max_dims=3), st.integers(min_value=1, max_value=20))
+    def test_matches_jnp_for_any_size(self, a, size):
+        res = nonzero(a, size=size)
+        exp = jnp.nonzero(a.array, size=size)
+        for r, e in zip(res, exp):
+            assert r.axes == (Axis(size),)
+            np.testing.assert_array_equal(r.array, e)
 
 
 class TestTopK:
