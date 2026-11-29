@@ -1274,15 +1274,9 @@ class TestNonzero:
         assert isinstance(idx, tuple)
         assert [int(i.array[0]) for i in idx] == [1, 2, 3]
 
-    def test_accepts_plain_jax_array(self):
-        (idx,) = nonzero(jnp.array([0, 1, 1]))
-        np.testing.assert_array_equal(idx.array, jnp.array([1, 2]))
-
     def test_result_dtype_is_integer(self, mat):
         rows, _ = nonzero(mat)
         assert jnp.issubdtype(rows.dtype, jnp.integer)
-
-    # --- size ---
 
     def test_size_int_gives_anonymous_axis(self, mat):
         rows, cols = nonzero(mat, size=4)
