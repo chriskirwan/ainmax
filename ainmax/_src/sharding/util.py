@@ -5,12 +5,14 @@ import jax.sharding
 import jax.tree
 from jax import Device, NamedSharding, P
 from jax.api_util import flatten_axes
-from jaxtyping import PyTree
 
 from ainmax._src.axis import AxisSpec
 from ainmax._src.basearray import NamedArray
 from ainmax._src.filters import assert_single_array_leaf, is_named_array
 from ainmax._src.sharding.partition import PM, ShardingLike
+
+
+PyTree = Any
 
 
 def resolve_sharding(axes: AxisSpec, sharding: ShardingLike | None, fn_name: str) -> NamedSharding | P | None:
