@@ -65,7 +65,7 @@ def _expand_positional_key(
     concrete: list[AxisIndex | Array | None] = []
     n_consuming = 0
     for i, k in enumerate(key):
-        if k is Ellipsis:
+        if isinstance(k, EllipsisType):
             if ellipsis_pos is not None:
                 raise IndexError(f"{fn_name}: only one Ellipsis (`...`) is allowed.")
             ellipsis_pos = i
@@ -390,8 +390,8 @@ class NamedIndexUpdateHelper:
 
     Examples:
         >>> import jax.numpy as jnp
-        >>> import ainmax as lx
-        >>> x = lxn.arange(lx.Axis(5, "i"))
+        >>> import ainmax as ax
+        >>> x = ax.feidhm.arange(ax.Axis(5, "i"))
         >>> x.at[{"i": 2}].get()
         f32[]  # value 2.0 if idx == 2
         >>> x.at[{"i": 2}].add(10)
@@ -655,7 +655,8 @@ def take_along_axis(
     Args:
         array: The `NamedArray` to gather from.
         indices: An index array with the same rank as ``array``. All axes except ``axis`` must match ``array`` in size
-        and (where named) in name.
+            and (where named) in name.
+        axis: Axis along which to take values.
         mode: How to treat out-of-bounds indices. One of ``None`` (default), ``'fill'``, ``'clip'``, or
         ``'promise_in_bounds'``. See :func:`jax.numpy.take_along_axis` for details.
 

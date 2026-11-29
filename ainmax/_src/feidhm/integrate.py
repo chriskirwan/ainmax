@@ -19,9 +19,9 @@ def trapezoid(
 
     Args:
         a: The array to integrate.
-        x: Optional sample coordinates. May be a rank-1 array corresponding to the integration axis, or a
+        x: Optional sample coordinates, which may be a rank-1 array corresponding to the integration axis, or a
         higher-dimensional array broadcastable to ``a`` that includes the integration axis.
-        dx: Spacing between samples when ``x`` is ``None``. May be a scalar or an array broadcastable to the
+        dx: Spacing between samples when ``x`` is ``None`` which may be a scalar or an array broadcastable to the
             remaining axes of ``a``.
         axis: The axis along which to integrate. Defaults to the last axis.
 

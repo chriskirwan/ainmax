@@ -43,8 +43,8 @@ def zeros(
         dtype: Optional dtype for the created array; defaults to float32 or float64 depending on the X64 configuration.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
     Returns:
         A ``NamedArray`` of the specified shape and dtype, with the given sharding if specified.
     """
@@ -73,8 +73,8 @@ def ones(
         dtype: Optional dtype for the created array; defaults to float32 or float64 depending on the X64 configuration.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
     Returns:
         A ``NamedArray`` of the specified shape and dtype, with the given sharding if specified.
     """
@@ -103,8 +103,8 @@ def empty(
         dtype: Optional dtype for the created array; defaults to float32 or float64 depending on the X64 configuration.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
     Returns:
         A ``NamedArray`` of the specified shape and dtype, with the given sharding if specified.
     """
@@ -134,9 +134,9 @@ def full(
         fill_value: Scalar or array with which to fill the created array.
         dtype: Optional dtype for the created array; defaults to float32 or float64 depending on the X64 configuration.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
-                    committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+            committed. This argument exists for compatibility with the :ref:`python-array-api`.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, with the given device/sharding if specified.
@@ -172,13 +172,13 @@ def zeros_like(
     """Create an array full of zeros with the same shape and dtype as an array.
 
     Args:
-        a: NamedArray-like object with ``shape`` and ``dtype`` attributes.
+        prototype: NamedArray-like object with ``shape`` and ``dtype`` attributes.
         shape: Optionally override the shape of the created array.
         dtype: Optionally override the dtype of the created array.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
-                    committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+            committed. This argument exists for compatibility with the :ref:`python-array-api`.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -206,13 +206,13 @@ def ones_like(
     """Create an array full of ones with the same shape and dtype as an array.
 
     Args:
-        a: NamedArray-like object with ``shape`` and ``dtype`` attributes.
+        prototype: NamedArray-like object with ``shape`` and ``dtype`` attributes.
         shape: Optionally override the shape of the created array.
         dtype: Optionally override the dtype of the created array.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
-                    committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+            committed. This argument exists for compatibility with the :ref:`python-array-api`.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -240,13 +240,13 @@ def empty_like(
     """Create an empty array with the same shape and dtype as an array.
 
     Args:
-        a: NamedArray-like object with ``shape`` and ``dtype`` attributes.
+        prototype: NamedArray-like object with ``shape`` and ``dtype`` attributes.
         shape: Optionally override the shape of the created array.
         dtype: Optionally override the dtype of the created array.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
                     committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -275,14 +275,14 @@ def full_like(
     """Create an array full of ones with the same shape and dtype as an array.
 
     Args:
-        a: NamedArray-like object with ``shape`` and ``dtype`` attributes.
+        prototype: NamedArray-like object with ``shape`` and ``dtype`` attributes.
         fill_value: Scalar or array with which to fill the created array.
         shape: Optionally override the shape of the created array.
         dtype: Optionally override the dtype of the created array.
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
-                    committed. This argument exists for compatibility with the :ref:`python-array-api`.
-        out_sharding: Optional :class:`~ainmax.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying the
-            sharding of the output array.
+            committed. This argument exists for compatibility with the :ref:`python-array-api`.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -319,6 +319,8 @@ def iota(
         shape: the shape of the created array.
         axis: optional axis to increment along. Must be specified if `shape` has more than one axis.
         dtype: optional dtype for the created array.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of ``axis.size`` spaced values, separated by `1`.
@@ -365,6 +367,10 @@ def arange(
         axis: axis to apply the values along.
         start: optional start of the interval, inclusive
         step: optional end on the interval, exclusive.
+        dtype: optional dtype for the returned array; if not specified it will be determined via type promotion of
+            start, stop, and step.
+        out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
+            the sharding of the output array.
 
     Returns:
         A ``NamedArray`` of ``axis.size`` spaced values, separated by ``step`` (defaults to ``1.0``).

@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from jax import Device
 from jax.lax import PrecisionLike
+from jax.sharding import Sharding
 from jax.typing import DTypeLike
 
 from ainmax._src.array import NamedArrayImpl
@@ -47,7 +48,7 @@ def _argsort(
 
 
 def _astype(
-    self: NamedArray, dtype: DTypeLike | None = None, copy: bool = False, device: Device | ShardingLike | None = None
+    self: NamedArray, dtype: DTypeLike | None = None, copy: bool = False, device: Device | Sharding | None = None
 ) -> NamedArray:
     return operations.astype(self, dtype, copy=copy, device=device)
 

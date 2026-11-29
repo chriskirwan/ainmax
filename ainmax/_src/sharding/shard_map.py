@@ -1,19 +1,20 @@
 import math
 from collections.abc import Callable, Hashable, Set
 from functools import partial, update_wrapper
-from typing import overload, TypeVar
+from typing import Any, overload, TypeVar
 
 import equinox as eqx
 import jax.sharding
 import jax.tree
 from jax import P, shard_map as jax_shard_map
-from jaxtyping import PyTree
 
 from ainmax._src.array import NamedArrayImpl
 from ainmax._src.axis import Axis
 from ainmax._src.filters import is_arrayish, is_named_array
 from ainmax._src.sharding import util
 
+
+PyTree = Any
 
 T = TypeVar("T")
 F = TypeVar("F", bound=Callable)
@@ -199,6 +200,3 @@ def shard_map(
         return jax.tree.unflatten(out_treedef, rebuilt)
 
     return update_wrapper(wrapped, f)
-
-
-## collectives from jax/_src/lax/parallel.py

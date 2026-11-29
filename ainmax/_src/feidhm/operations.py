@@ -6,6 +6,7 @@ from typing import Any, overload
 import jax.lax
 import jax.numpy as jnp
 from jax import Array, Device
+from jax.sharding import Sharding
 from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisLike, AxisSelection, AxisSelector, AxisShape
@@ -377,7 +378,7 @@ def _resolve_pad_width(val: PadValue) -> tuple[int, int]:
     if isinstance(val, int):
         if val < 0:
             raise ValueError(f"Pad width must be non-negative, got {val}")
-        return (val, val)
+        return val, val
     else:
         lo, hi = val
         if lo < 0 or hi < 0:
@@ -904,7 +905,7 @@ def repeat(
 
 
 def astype(
-    a: NamedArrayLike, dtype: DTypeLike | None, *, copy: bool = False, device: Device | ShardingLike | None = None
+    a: NamedArrayLike, dtype: DTypeLike | None, *, copy: bool = False, device: Device | Sharding | None = None
 ) -> NamedArray:
     """Convert an array to a specified dtype.
 
