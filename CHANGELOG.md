@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
+### Added
+
+- Named FFT and inverse FFT operations, including FFT shifts and real-valued transforms.
+- Public sharding helpers for partition maps, mesh configuration, device placement, resharding,
+  sharded maps, and sharding constraints.
+- Additional named-array operations and functions, including creation, clipping, padding, reshaping,
+  splitting, renaming, reductions, dot and matrix multiplication, and common unary and binary ufuncs.
+- `nonzero` support and improved `where` behavior for named arrays.
+
+### Changed
+
+- Renamed the CUDA optional dependency from `gpu` to `cuda13`.
+- Moved plotting dependencies into the `plot` optional dependency group.
+- Improved automatic API documentation discovery and documentation deployment.
+- Cleaned up NamedArray methods and public imports.
+
+### Fixed
+
+- Corrected named-axis reporting in shape-related errors.
+- Fixed documentation URLs and build/deployment configuration.
+
 ## [0.1.0] - 2026-11-17
 
 Initial public release of ainmax.

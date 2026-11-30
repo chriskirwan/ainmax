@@ -9,33 +9,33 @@ resolution-markers = [
 
 [[package]]
 name = "ainmax"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "equinox" },
     { name = "jax" },
+    { name = "jaxtyping" },
+    { name = "wadler-lindig" },
 ]
 
 [package.optional-dependencies]
-gpu = [
+cuda13 = [
     { name = "jax", extra = ["cuda13"] },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "matplotlib" },
     { name = "pre-commit" },
-    { name = "pyqt6" },
     { name = "pyrefly" },
     { name = "rich" },
     { name = "ruff" },
 ]
 docs = [
-    { name = "ipykernel" },
     { name = "mkdocstrings-python" },
     { name = "zensical" },
 ]
 plot = [
+    { name = "ipykernel" },
     { name = "matplotlib" },
     { name = "pyqt6" },
 ]
@@ -50,25 +50,25 @@ test = [
 requires-dist = [
     { name = "equinox", specifier = ">=0.13.8" },
     { name = "jax", specifier = ">=0.12.0.1" },
-    { name = "jax", extras = ["cuda13"], marker = "extra == 'gpu'" },
+    { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda13'" },
+    { name = "jaxtyping", specifier = ">=0.3.11" },
+    { name = "wadler-lindig", specifier = ">=0.1.7" },
 ]
-provides-extras = ["gpu"]
+provides-extras = ["cuda13"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "pre-commit", specifier = ">=4.6.2" },
-    { name = "pyqt6", specifier = ">=6.12.0" },
     { name = "pyrefly", specifier = ">=1.4.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "ruff", specifier = ">=0.17.3" },
 ]
 docs = [
-    { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "mkdocstrings-python", specifier = ">=2.0.11" },
     { name = "zensical", specifier = ">=0.0.74" },
 ]
 plot = [
+    { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "pyqt6", specifier = ">=6.12.0" },
 ]

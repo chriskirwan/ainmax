@@ -1,6 +1,6 @@
 [project]
 name = "ainmax"
-version = "0.1.0"
+version = "0.1.1"
 description = "Scientific computing in JAX with named arrays"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,10 +14,12 @@ classifiers = [
 dependencies = [
     "equinox>=0.13.8",
     "jax>=0.12.0.1",
+    "jaxtyping>=0.3.11",
+    "wadler-lindig>=0.1.7",
 ]
 
 [project.optional-dependencies]
-gpu = ["jax[cuda13]"]
+cuda13 = ["jax[cuda13]"]
 
 [build-system]
 build-backend = "hatchling.build"
@@ -31,16 +33,13 @@ dev = [
     "pre-commit>=4.6.2",
     "rich>=15.0.0",
     "ruff>=0.17.3",
-    "matplotlib>=3.11.2",
-    "pyqt6>=6.12.0",
     "pyrefly>=1.4.0",
 ]
 docs = [
     "zensical>=0.0.74",
-    "ipykernel>=7.4.0",
     "mkdocstrings-python>=2.0.11",
 ]
-plot = ["matplotlib>=3.11.2", "pyqt6>=6.12.0"]
+plot = ["matplotlib>=3.11.2", "ipykernel>=7.4.0", "pyqt6>=6.12.0"]
 test = [
     "beartype>=0.22.9",
     "hypothesis>=6.170.14",
