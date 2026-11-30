@@ -22,8 +22,7 @@ Primitive Irish · From Proto-Celtic anman, meaning "name"; ancestor of Old Iris
 
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
 [![JAX](https://img.shields.io/badge/powered%20by-JAX-8A2BE2)](https://github.com/jax-ml/jax)
-<!-- [![Documentation](https://img.shields.io/badge/docs-online-blue)](DOCUMENTATION_URL) -->
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-apache-v2)](LICENSE)
 
 </div>
 ---
