@@ -29,6 +29,8 @@ jobs:
         python-version: 3.x
     - name: Install Zensical
       run: pip install --upgrade zensical
+    - name: Install MKDocstrings
+      run: pip install --upgrade mkdocstrings-python
     - name: Build Documentation
       run: zensical build --clean
     - name: Upload Pages artifact
