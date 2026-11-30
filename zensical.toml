@@ -2,7 +2,7 @@
 site_name = "ainmax"
 site_description = "Named Arrays with JAX"
 site_url = "https://chriskirwan.github.io/ainmax/"
-repo_url = "https://github.com/chriskirwan/ainmax"
+repo_url = "https://github.com/chriskirwan/ainmax/"
 repo_name = "chriskirwan/ainmax"
 edit_uri = "edit/main/docs/"
 docs_dir = "docs"
@@ -46,7 +46,7 @@ toggle = { icon = "material/weather-night", name = "Switch to dark mode" }
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/chriskirwan/ainmax"
+link = "https://github.com/chriskirwan/ainmax/"
 name = "GitHub"
 
 [[project.extra.social]]
