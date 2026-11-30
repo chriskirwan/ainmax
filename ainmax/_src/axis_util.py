@@ -293,7 +293,7 @@ def axis_indices(
     if strict:
         none_positions = [i for i, idx in enumerate(indices) if idx is None]
         if none_positions:
-            failed_spec = [selection[i] for i in none_positions]
+            failed_spec = [axis[i] for i in none_positions]
             specs_str = ", ".join(f"'{spec}' (at position {pos})" for pos, spec in zip(none_positions, failed_spec))
             raise ValueError(f"Axes could not be resolved: {specs_str} in selection {selection}")
 
