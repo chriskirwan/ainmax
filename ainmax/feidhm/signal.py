@@ -14,3 +14,21 @@ from ainmax._src.feidhm.signal import (
     unwrap as unwrap,
     welch as welch,
 )
+
+
+__all__ = [
+    "bartlett",
+    "blackman",
+    "convolve",
+    "correlate",
+    "csd",
+    "detrend",
+    "fftconvolve",
+    "hamming",
+    "hanning",
+    "istft",
+    "kaiser",
+    "stft",
+    "unwrap",
+    "welch",
+]
