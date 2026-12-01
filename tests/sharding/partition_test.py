@@ -1,10 +1,10 @@
-from ainmax._src.axis import Axis
-from ainmax._src.sharding.partition import PM
+from ainmax import Axis
+from ainmax.sharding import PM
 from hypothesis import given, strategies as st
 from jax import P
 from strategies import (
     axes as axis_strategy,
-    axis_names as name_strategy,
+    axis_name_st as name_strategy,
 )
 
 

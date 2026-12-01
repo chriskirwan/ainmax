@@ -22,35 +22,22 @@ code:
   an otherwise Explicit-sharded jit.
 """
 
-from typing import Any
 from unittest.mock import MagicMock
 
 import jax
 import jax.numpy as jnp
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import AxisShape
-from ainmax._src.axis_util import axis_shape_to_tuple, axis_sizes
-from ainmax._src.sharding import (
+from ainmax._src.sharding import resolve_sharding
+from ainmax.feidhm import zeros
+from ainmax.sharding import (
     auto_mesh_axes,
     device_put,
     PM,
     reshard,
-    resolve_sharding,
     with_sharding_constraint,
 )
 from jax import NamedSharding, P
-
-
-def named(a: Any, shape: AxisShape):
-    shape = axis_shape_to_tuple(shape)
-    return NamedArrayImpl(a, shape)
-
-
-def zeros(shape: AxisShape):
-    shape = axis_shape_to_tuple(shape)
-    positional = axis_sizes(shape)
-    return NamedArrayImpl(jnp.zeros(positional), shape)
+from util import named
 
 
 def _dummy_contract(a, b):
