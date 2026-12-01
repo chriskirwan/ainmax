@@ -14,13 +14,8 @@ def assert_named(res, axes, expected=None):
         np.testing.assert_array_equal(res.array, expected)
 
 
-def named(data, *axes):
-    shape = axes[0] if len(axes) == 1 else axes
-    return feidhm.array(data, shape)
-
-
 def named_vector(data, axis="c"):
-    return named(data, Axis(len(data), axis))
+    return feidhm.array(data, Axis(len(data), axis))
 
 
 def assert_close(got, want, tol=1e-5):
