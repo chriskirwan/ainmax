@@ -2,31 +2,27 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import identity, ones, zeros
-from ainmax._src.feidhm.indexing import (
+from ainmax import Axis, axis_names, axis_sizes
+from ainmax._src.feidhm.indexing import NamedIndexUpdateHelper
+from ainmax._src.feidhm.methods import register_namedarray_methods
+from ainmax.feidhm import (
+    array,
     choose,
     diagonal,
     dynamic_slice,
     dynamic_update_slice,
-    NamedIndexUpdateHelper,
+    identity,
+    ones,
     take,
     take_along_axis,
+    zeros,
 )
-from ainmax._src.feidhm.methods import register_namedarray_methods
 from hypothesis import given, strategies as st
+from util import assert_named
 
 
 register_namedarray_methods()
 del register_namedarray_methods
-
-
-def assert_named(res, axes, expected=None):
-    assert res.axes == tuple(axes)
-    assert res.array.shape == tuple(ax.size for ax in axes)
-    if expected is not None:
-        np.testing.assert_array_equal(res.array, expected)
 
 
 class TestBasicGetitem:
@@ -169,7 +165,7 @@ class TestAdvancedIndexing:
 
         expected = weights.array[jnp.arange(3)[:, None], idx.array]
         assert jnp.array_equal(res.array, expected)
-        assert [ax.name for ax in res.axes] == ["batch", "k"]
+        assert axis_names(res.axes) == ("batch", "k")
 
     def test_explicit_bound_on_a_colliding_name_raises_instead_of_overriding(self):
         # "batch" is shared, but the caller explicitly bounded `weights`'s own
@@ -325,14 +321,14 @@ class TestAdvancedIndexingShapeAgreement:
     @given(_basic_or_advanced_3d_key())
     def test_output_axes_shape_matches_real_array_indexing(self, case):
         axes, key = case
-        data = jnp.arange(int(np.prod([ax.size for ax in axes]))).reshape(tuple(ax.size for ax in axes))
+        data = jnp.arange(int(np.prod(axis_sizes(axes)))).reshape(axis_sizes(axes))
         a = array(data, axes)
 
         result = a[key]
         real = data[key]
 
-        assert result.array.shape == real.shape
-        assert tuple(ax.size for ax in result.axes) == real.shape
+        assert result.shape == real.shape
+        assert axis_sizes(result.axes) == real.shape
 
 
 # Indexing and selection operations moved from operations.py
