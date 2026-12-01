@@ -1,6 +1,6 @@
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.axis_util import (
+from ainmax import (
+    Axis,
     axis_index,
     axis_indices,
     axis_names,
@@ -8,8 +8,6 @@ from ainmax._src.axis_util import (
     axis_shape_to_tuple,
     axis_sizes,
     axis_spec_to_tuple,
-    AxisMatch,
-    check_unique_axis_names,
     concatenate_axes,
     intersect_axes,
     is_anonymous_axis,
@@ -17,11 +15,15 @@ from ainmax._src.axis_util import (
     is_named_axis,
     make_axes,
     match_axes,
-    MatchAxisResult,
     remove_axes,
     replace_axes,
     resolve_axes,
     union_axes,
+)
+from ainmax._src.axis_util import (
+    AxisMatch,
+    check_unique_axis_names,
+    MatchAxisResult,
     validate_unique_axes,
 )
 from hypothesis import given, strategies as st
@@ -31,26 +33,6 @@ from strategies import (
     disjoint_named_axis_tuples,
     duplicate_named_axis_pair,
 )
-
-
-@pytest.fixture
-def x4():
-    return Axis(4, "x")
-
-
-@pytest.fixture
-def x8():
-    return Axis(8, "x")
-
-
-@pytest.fixture
-def y8():
-    return Axis(8, "y")
-
-
-@pytest.fixture
-def z16():
-    return Axis(16, "z")
 
 
 @pytest.fixture

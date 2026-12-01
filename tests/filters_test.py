@@ -2,8 +2,7 @@ import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import Axis
+from ainmax import Axis, feidhm
 from ainmax._src.filters import (
     assert_single_array_leaf,
     is_arrayish,
@@ -55,12 +54,12 @@ class TestBasicArrayPredicates:
 
 @pytest.fixture
 def float_named():
-    return NamedArrayImpl(jnp.array([1.0, 2.0, 3.0]), (Axis(3, "x"),))
+    return feidhm.array(jnp.array([1.0, 2.0, 3.0]), (Axis(3, "x"),))
 
 
 @pytest.fixture
 def int_named():
-    return NamedArrayImpl(jnp.array([1, 2, 3]), (Axis(3, "x"),))
+    return feidhm.array(jnp.array([1, 2, 3]), (Axis(3, "x"),))
 
 
 class TestNamedArrayPredicates:
@@ -100,7 +99,7 @@ class TestNamedArrayPredicates:
 
 class TestIsScalar:
     def test_true_for_a_zero_dim_named_array(self):
-        assert is_scalar(NamedArrayImpl(jnp.array(1.0), ())) is True
+        assert is_scalar(feidhm.array(jnp.array(1.0), ())) is True
 
     def test_false_for_a_one_dim_named_array(self, float_named):
         assert is_scalar(float_named) is False

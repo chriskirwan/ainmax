@@ -1,18 +1,9 @@
 import jax
 import jax.numpy as jnp
-import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis
 from ainmax._src.hof import checkpointed_scan, fold, scan, vmap
-
-
-def _named(data, *axes):
-    return array(jnp.asarray(data), axes)
-
-
-def _assert_close(got, want, tol=1e-5):
-    np.testing.assert_allclose(np.asarray(got), np.asarray(want), rtol=tol, atol=tol)
+from util import assert_close as _assert_close, named as _named
 
 
 class TestVmap:
