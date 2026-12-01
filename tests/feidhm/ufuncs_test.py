@@ -5,8 +5,8 @@ import jax.numpy as jnp
 import jax.test_util as jtu
 import numpy as np
 import pytest
-from ainmax import Axis, axis_names, feidhm as ufuncs
-from ainmax.feidhm import array
+from ainmax import Axis, axis_names, feidhm as ufuncs, random
+from ainmax.feidhm import arange, array, full, ones, reshape
 from util import make_named as _make_named, tol_for as _tol_for
 
 
@@ -159,8 +159,8 @@ def test_binary_broadcasts_over_missing_axis() -> None:
     """A binary op between a 2-axis and a 1-axis NamedArray should broadcast the
     missing axis by name, the same way NumPy broadcasts a missing trailing dim."""
     batch, x_axis = Axis(3, "batch"), Axis(4, "x")
-    lhs = array(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
-    rhs = array(jnp.arange(3.0), (batch,))
+    lhs = reshape(arange(Axis(12), dtype=jnp.float32), (batch, x_axis))
+    rhs = arange(batch, dtype=jnp.float32)
 
     got = ufuncs.add(lhs, rhs)
     want = lhs.array + rhs.array[:, None]
@@ -172,8 +172,8 @@ def test_binary_broadcasts_over_missing_axis() -> None:
 def test_binary_broadcasts_size_one_axis() -> None:
     """Size-1 axes broadcast against any size, matching NumPy's size-1 broadcast rule."""
     batch, x_axis = Axis(3, "batch"), Axis(4, "x")
-    lhs = array(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
-    rhs = array(jnp.ones((1,)), (Axis(1, "x"),))
+    lhs = reshape(arange(Axis(12), dtype=jnp.float32), (batch, x_axis))
+    rhs = ones(Axis(1, "x"))
 
     got = ufuncs.multiply(lhs, rhs)
     np.testing.assert_allclose(got.array, lhs.array)
@@ -183,8 +183,8 @@ def test_binary_broadcasts_size_one_axis() -> None:
 def test_binary_incompatible_named_axes_raise() -> None:
     """Two differently-sized axes sharing a name must fail loudly, not silently
     broadcast the wrong data together."""
-    lhs = array(jnp.ones((3,)), (Axis(3, "x"),))
-    rhs = array(jnp.ones((4,)), (Axis(4, "x"),))
+    lhs = ones(Axis(3, "x"))
+    rhs = ones(Axis(4, "x"))
 
     with pytest.raises(ValueError):
         ufuncs.add(lhs, rhs)
@@ -194,10 +194,10 @@ def test_binary_incompatible_named_axes_raise() -> None:
 def test_multi_output_ops_preserve_axes(op_name: str) -> None:
     """Tuple-returning ops (frexp/modf/divmod) must propagate axes to *both* outputs."""
     axes = (Axis(3, "batch"), Axis(4, "x"))
-    x = array(jax.random.uniform(jax.random.key(2), (3, 4), minval=1.0, maxval=8.0), axes)
+    x = random.uniform(jax.random.key(2), axes, minval=1.0, maxval=8.0)
 
     if op_name == "divmod":
-        y = array(jnp.full((3, 4), 2.0), axes)
+        y = full(axes, 2.0)
         out0, out1 = ufuncs.divmod(x, y)
         want0, want1 = jnp.divmod(x.array, y.array)
     else:

@@ -24,6 +24,7 @@ from ainmax._src.feidhm.creation import (
     zeros,
     zeros_like,
 )
+from ainmax.feidhm import reshape
 from hypothesis import given, strategies as st
 from jax.sharding import is_single_device_sharding
 from strategies import disjoint_named_axis_tuples, named_array_and_axis_pair, named_arrays
@@ -74,7 +75,7 @@ class TestFull:
         assert jnp.array_equal(got.array, jnp.full((4, 8), 3.5))
 
     def test_fills_with_named_array_scalar(self, x4):
-        fill = array(jnp.array(9.0), ())
+        fill = array(9.0, ())
         got = full(x4, fill)
         assert jnp.array_equal(got.array, jnp.full((4,), 9.0))
 
@@ -94,7 +95,7 @@ LIKE_FUNCTION_IDS = ["zeros_like", "ones_like", "empty_like"]
 class TestLikeFunctions:
     @pytest.mark.parametrize("fn,expected_fill", LIKE_FUNCTIONS, ids=LIKE_FUNCTION_IDS)
     def test_shape_and_axes_match_source(self, fn, expected_fill, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = reshape(arange(Axis(32), dtype=jnp.float32), (x4, y8))
         got = fn(a)
         assert got.axes == a.axes
         assert jnp.array_equal(got.array, jnp.full((4, 8), expected_fill))
@@ -107,7 +108,7 @@ class TestLikeFunctions:
 
     @pytest.mark.parametrize("fn,_expected_fill", LIKE_FUNCTIONS, ids=LIKE_FUNCTION_IDS)
     def test_dtype_defaults_to_source_array_dtype(self, fn, _expected_fill, x4):
-        a = array(jnp.arange(4, dtype=jnp.int32), (x4,))
+        a = arange(x4, dtype=jnp.int32)
         got = fn(a)
         assert got.dtype == jnp.int32
 
@@ -125,7 +126,7 @@ class TestFullLike:
         assert got.axes == (z16,)
 
     def test_dtype_defaults_to_source_array_dtype(self, x4):
-        a = array(jnp.arange(4, dtype=jnp.int32), (x4,))
+        a = arange(x4, dtype=jnp.int32)
         got = full_like(a, 5)
         assert got.dtype == jnp.int32
 
@@ -224,7 +225,7 @@ _T = Axis(5, "t")
 
 
 def _proto():
-    return array(jnp.arange(32.0).reshape(4, 8), (_X, _Y))
+    return reshape(arange(Axis(32), dtype=jnp.float32), (_X, _Y))
 
 
 # (factory(device) -> NamedArray, expected fill value; ``None`` where the contents are unspecified)
@@ -367,11 +368,11 @@ class TestLinspace:
         np.testing.assert_allclose(res.array, jnp.linspace(jnp.zeros(3), 1.0, 5))
 
     def test_start_and_stop_with_different_axes_broadcast(self):
-        s = jnp.arange(3.0)
-        e = jnp.arange(4.0) + 10
-        res = linspace(array(s, (Axis(3, "x"),)), array(e, (Axis(4, "y"),)), Axis(5, "t"))
+        s = arange(Axis(3, "x"), dtype=jnp.float32)
+        e = arange(Axis(4, "y"), start=10, dtype=jnp.float32)
+        res = linspace(s, e, Axis(5, "t"))
         assert res.axes == (Axis(5, "t"), Axis(3, "x"), Axis(4, "y"))
-        np.testing.assert_allclose(res.array, jnp.linspace(s[:, None], e[None, :], 5))
+        np.testing.assert_allclose(res.array, jnp.linspace(s.array[:, None], e.array[None, :], 5))
 
     def test_retstep_has_broadcast_axes(self):
         start = zeros(Axis(3, "x"))
@@ -435,7 +436,7 @@ class TestGeomspace:
         np.testing.assert_allclose(res.array, jnp.geomspace(1.0, 100.0, 2, endpoint=False), rtol=1e-5)
 
     def test_array_inputs(self):
-        start = array(jnp.array([1.0, 2.0]), (Axis(2, "x"),))
+        start = array([1.0, 2.0], (Axis(2, "x"),))
         res = geomspace(start, 64.0, Axis(4, "t"))
         assert res.axes == (Axis(4, "t"), Axis(2, "x"))
         np.testing.assert_allclose(res.array, jnp.geomspace(jnp.array([1.0, 2.0]), 64.0, 4), rtol=1e-5)
@@ -543,7 +544,7 @@ class TestTriuTrilTri:
         np.testing.assert_array_equal(triu(square, "w", "x").array, tril(square, "x", "w").array)
 
     def test_batch_axes_are_masked_independently(self):
-        a = array(jnp.arange(18.0).reshape(2, 3, 3) + 1, (Axis(2, "b"), Axis(3, "x"), Axis(3, "w")))
+        a = reshape(arange(Axis(18), dtype=jnp.float32), (Axis(2, "b"), Axis(3, "x"), Axis(3, "w"))) + 1
         np.testing.assert_array_equal(tril(a, "x", "w").array, jnp.tril(a.array))
 
     def test_non_square_axes(self, mat):

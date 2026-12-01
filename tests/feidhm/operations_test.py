@@ -2,10 +2,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax import Axis, axis_sizes
+from ainmax import Axis
 from ainmax.feidhm import (
     allclose,
     angle,
+    arange,
     around,
     array,
     array_equal,
@@ -44,6 +45,7 @@ from ainmax.feidhm import (
     transpose,
     unstack,
     where,
+    zeros,
 )
 from hypothesis import assume, given, strategies as st
 from strategies import (
@@ -57,8 +59,8 @@ from util import assert_named
 
 @pytest.fixture
 def named_with_anon():
-    data = jnp.arange(2 * 3 * 4).reshape((2, 3, 4))
-    return array(data, (Axis(2, "batch"), Axis(3), Axis(4, "channel")))
+    axes = (Axis(2, "batch"), Axis(3), Axis(4, "channel"))
+    return reshape(arange(Axis(24), dtype=jnp.int32), axes)
 
 
 class TestBroadcastTo:
@@ -102,16 +104,14 @@ class TestBroadcastTo:
             broadcast_to(a, target_shape)
 
     def test_broadcast_preserves_array_values(self):
-        data = jnp.array([1.0, 2.0, 3.0])
-        a = array(data, (Axis(3, "x"),))
+        a = array([1.0, 2.0, 3.0], (Axis(3, "x"),))
         res = broadcast_to(a, (Axis(2, "batch"), Axis(3, "x")))
 
-        expected = jnp.broadcast_to(data[None, :], (2, 3))
+        expected = jnp.broadcast_to(a.array[None, :], (2, 3))
         assert jnp.array_equal(res.array, expected)
 
     def test_broadcast_reorders_source_and_inserts_axis_between_matched_axes(self, x4, z16):
-        data = jnp.arange(16 * 4).reshape(16, 4)  # axes (z, x), in that order
-        a = array(data, (z16, x4))
+        a = reshape(arange(Axis(64), dtype=jnp.int32), (z16, x4))
 
         target_shape = (x4, Axis(1, "w"), z16)
         res = broadcast_to(a, target_shape)
@@ -121,7 +121,7 @@ class TestBroadcastTo:
 
         # Not just shape: confirm z's data actually landed on the z axis
         # (position 2) and not on w (position 1) as the bug would have it.
-        expected = jnp.transpose(data)[:, None, :]  # (x, w, z)
+        expected = jnp.transpose(a.array)[:, None, :]  # (x, w, z)
         assert jnp.array_equal(res.array, expected)
 
     def test_broadcast_dropping_unit_axis_raises(self):
@@ -200,8 +200,8 @@ class TestBroadcastArrays:
         assert res_c.shape == (4, 8, 16)
 
     def test_broadcasts_values_correctly(self):
-        a = array(jnp.array([1.0, 2.0, 3.0]), (Axis(3, "x"),))
-        b = array(jnp.array([10.0, 20.0]), (Axis(2, "y"),))
+        a = array([1.0, 2.0, 3.0], (Axis(3, "x"),))
+        b = array([10.0, 20.0], (Axis(2, "y"),))
 
         res_a, res_b = broadcast_arrays(a, b)
 
@@ -215,8 +215,8 @@ class TestBroadcastArrays:
         assert broadcast_shapes((Axis(2), Axis(3), Axis(1)), (Axis(3),)) == (Axis(2), Axis(3), Axis(3))
 
     def test_broadcasts_purely_anonymous_axes_by_position(self):
-        a = array(jnp.arange(2 * 3 * 1).reshape((2, 3, 1)), (Axis(2), Axis(3), Axis(1)))
-        b = array(jnp.arange(3), (Axis(3),))
+        a = ones((Axis(2), Axis(3), Axis(1)))
+        b = ones(Axis(3))
 
         res_a, res_b = broadcast_arrays(a, b)
 
@@ -241,9 +241,7 @@ class TestBroadcastArrays:
 
     @given(disjoint_named_axis_tuples(min_size=1, max_size=3))
     def test_broadcast_arrays_idempotent_shapes(self, axes):
-        shape = axis_sizes(axes)
-        arr = jnp.ones(shape)
-        named_arr = array(arr, axes)
+        named_arr = ones(axes)
 
         (res,) = broadcast_arrays(named_arr)
         assert res.axes == named_arr.axes
@@ -329,7 +327,7 @@ class TestIsComplex:
         assert not bool(iscomplex(1.0).array)
 
     def test_elementwise_result_keeps_axes(self):
-        x = array(jnp.array([1 + 0j, 1 + 1j, 2 + 0j]), (Axis(3, "x"),))
+        x = array([1 + 0j, 1 + 1j, 2 + 0j], (Axis(3, "x"),))
         res = iscomplex(x)
         assert_named(res, x.axes, jnp.array([False, True, False]))
 
@@ -396,7 +394,7 @@ class TestBroadcastArraysAndShape:
         assert ra.axes == rb.axes == shape
 
     def test_python_scalars_are_broadcast(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
         (ra, rb), shape = broadcast_arrays_and_shape(a, 2.0)
 
         assert shape == (x4,)
@@ -549,14 +547,14 @@ class TestPad:
         assert_named(res, mat.axes, mat.array)
 
     def test_constant_values_kwarg(self):
-        a = array(jnp.array([1.0, 2.0]), (Axis(2, "x"),))
+        a = array([1.0, 2.0], (Axis(2, "x"),))
         np.testing.assert_array_equal(pad(a, 1, constant_values=9.0).array, jnp.array([9.0, 1.0, 2.0, 9.0]))
 
     @pytest.mark.parametrize("mode", ["edge", "reflect", "wrap", "symmetric"])
     def test_numpy_modes(self, mode):
-        data = jnp.arange(5.0)
-        res = pad(array(data, (Axis(5, "x"),)), 2, mode=mode)
-        np.testing.assert_array_equal(res.array, jnp.pad(data, 2, mode=mode))
+        data = arange(Axis(5, "x"), dtype=jnp.float32)
+        res = pad(data, 2, mode=mode)
+        np.testing.assert_array_equal(res.array, jnp.pad(data.array, 2, mode=mode))
         assert res.axes == (Axis(9, "x"),)
 
     def test_negative_width_raises(self, mat):
@@ -619,7 +617,7 @@ class TestRavel:
             ravel(mat, Axis(5, "flat"))
 
     def test_scalar_becomes_length_one(self):
-        res = ravel(array(jnp.array(3.0), ()))
+        res = ravel(array(3.0, ()))
         assert_named(res, (Axis(1),), jnp.array([3.0]))
 
     @given(named_arrays(min_dims=1, max_dims=3))
@@ -654,8 +652,8 @@ class TestStack:
         np.testing.assert_array_equal(res.array[1], mat.array)
 
     def test_anonymous_axes_match_by_order_of_appearance(self):
-        a = array(jnp.arange(6.0).reshape(2, 3), (Axis(2), Axis(3)))
-        b = array(jnp.arange(6.0).reshape(2, 3) * 2, (Axis(2), Axis(3)))
+        a = reshape(arange(Axis(6), dtype=jnp.float32), (Axis(2), Axis(3)))
+        b = a * 2
         res = stack([a, b], "s")
         np.testing.assert_array_equal(res.array, jnp.stack([a.array, b.array]))
 
@@ -663,7 +661,7 @@ class TestStack:
         assert stack([mat, mat], "s", dtype=jnp.int32).dtype == jnp.int32
 
     def test_scalars(self):
-        res = stack([array(jnp.array(1.0), ()), array(jnp.array(2.0), ())], "s")
+        res = stack([array(1.0, ()), array(2.0, ())], "s")
         assert_named(res, (Axis(2, "s"),), jnp.array([1.0, 2.0]))
 
     def test_empty_raises(self):
@@ -758,7 +756,7 @@ class TestTile:
         assert tile(mat, 1).axes == mat.axes
 
     def test_scalar_is_returned_unchanged(self):
-        s = array(jnp.array(1.0), ())
+        s = array(1.0, ())
         assert tile(s, 3).axes == ()
 
     def test_sequence_length_mismatch_raises(self, mat):
@@ -828,7 +826,7 @@ class TestConcatenate:
 
     def test_zero_dimensional_raises(self):
         with pytest.raises(ValueError, match="zero-dimensional"):
-            concatenate([array(jnp.array(1.0), ())])
+            concatenate([array(1.0, ())])
 
     def test_unknown_axis_raises(self, mat):
         with pytest.raises(ValueError, match="not found"):
@@ -932,13 +930,13 @@ class TestIsclose:
         assert isclose(mat + 0.0, mat * (1 + 1e-3), rtol=1e-2).array.all()
 
     def test_equal_nan(self):
-        x = array(jnp.array([jnp.nan, 1.0]), (Axis(2, "x"),))
+        x = array([jnp.nan, 1.0], (Axis(2, "x"),))
         np.testing.assert_array_equal(isclose(x, x).array, jnp.array([False, True]))
         np.testing.assert_array_equal(isclose(x, x, equal_nan=True).array, jnp.array([True, True]))
 
     def test_broadcasts_over_disjoint_axes(self):
-        a = array(jnp.arange(3.0), (Axis(3, "x"),))
-        b = array(jnp.arange(4.0), (Axis(4, "y"),))
+        a = arange(Axis(3, "x"), dtype=jnp.float32)
+        b = arange(Axis(4, "y"), dtype=jnp.float32)
         res = isclose(a, b)
         assert res.axes == (Axis(3, "x"), Axis(4, "y"))
         np.testing.assert_array_equal(res.array, jnp.isclose(jnp.arange(3.0)[:, None], jnp.arange(4.0)[None, :]))
@@ -986,7 +984,7 @@ class TestArrayEqual:
         assert not bool(array_equal(a, b).array)
 
     def test_nan_handling(self):
-        x = array(jnp.array([jnp.nan, 1.0]), (Axis(2, "x"),))
+        x = array([jnp.nan, 1.0], (Axis(2, "x"),))
         assert not bool(array_equal(x, x).array)
         assert bool(array_equal(x, x, equal_nan=True).array)
 
@@ -1034,7 +1032,7 @@ class TestClip:
         np.testing.assert_array_equal(clip(mat, min=5.0, max=2.0).array, jnp.full((3, 4), 2.0))
 
     def test_array_bounds_broadcast_along_named_axis(self, mat):
-        lo = array(jnp.array([0.0, 5.0, 10.0]), (Axis(3, "x"),))
+        lo = array([0.0, 5.0, 10.0], (Axis(3, "x"),))
         res = clip(mat, min=lo)
         assert res.axes == mat.axes
         np.testing.assert_array_equal(res.array, jnp.maximum(mat.array, lo.array[:, None]))
@@ -1058,11 +1056,11 @@ class TestClip:
 
 class TestRound:
     def test_default_decimals(self):
-        a = array(jnp.array([0.5, 1.5, 2.5, 1.4]), (Axis(4, "x"),))
+        a = array([0.5, 1.5, 2.5, 1.4], (Axis(4, "x"),))
         assert_named(round(a), a.axes, jnp.array([0.0, 2.0, 2.0, 1.0]))  # round half to even
 
     def test_decimals(self):
-        a = array(jnp.array([1.234, 2.345]), (Axis(2, "x"),))
+        a = array([1.234, 2.345], (Axis(2, "x"),))
         np.testing.assert_allclose(round(a, 2).array, jnp.round(a.array, 2))
 
     def test_around_is_an_alias(self, mat):
@@ -1087,12 +1085,12 @@ class TestAngle:
         np.testing.assert_allclose(angle(cplx, deg=True).array, jnp.angle(cplx.array, deg=True), rtol=1e-5)
 
     def test_angle_of_real_input_is_zero_or_pi(self):
-        a = array(jnp.array([-1.0, 1.0]), (Axis(2, "x"),))
+        a = array([-1.0, 1.0], (Axis(2, "x"),))
         np.testing.assert_allclose(angle(a).array, jnp.array([jnp.pi, 0.0]), rtol=1e-6)
 
 
 class TestCompress:
-    cond = array(jnp.array([True, False, True]), (Axis(3, "x"),))
+    cond = array([True, False, True], (Axis(3, "x"),))
 
     def test_selects_slices(self, mat):
         res = compress(self.cond, mat, "x")
@@ -1103,17 +1101,17 @@ class TestCompress:
         assert res.axes == (Axis(2, "x"), Axis(4, "y"))
 
     def test_axis_is_inferred_for_one_dimensional_input(self):
-        a = array(jnp.array([10.0, 20.0, 30.0]), (Axis(3, "x"),))
-        res = compress(array(jnp.array([False, True, True]), (Axis(3),)), a)
+        a = array([10.0, 20.0, 30.0], (Axis(3, "x"),))
+        res = compress(array([False, True, True], (Axis(3),)), a)
         assert_named(res, (Axis(2, "x"),), jnp.array([20.0, 30.0]))
 
     def test_other_axis(self, mat):
-        cond = array(jnp.array([True, True, False, True]), (Axis(4, "y"),))
+        cond = array([True, True, False, True], (Axis(4, "y"),))
         res = compress(cond, mat, "y")
         assert_named(res, (Axis(3, "x"), Axis(3, "y")), mat.array[:, jnp.array([0, 1, 3])])
 
     def test_size_pads_with_fill_value(self, mat):
-        cond = array(jnp.array([True, False, False]), (Axis(3, "x"),))
+        cond = array([True, False, False], (Axis(3, "x"),))
         res = compress(cond, mat, "x", size=2, fill_value=-1.0)
         np.testing.assert_array_equal(res.array, jnp.stack([mat.array[0], jnp.full(4, -1.0)]))
 
@@ -1130,7 +1128,7 @@ class TestCompress:
             jax.jit(lambda c, m: compress(c, m, "x"))(self.cond, mat)
 
     def test_nothing_selected_raises(self, mat):
-        cond = array(jnp.array([False, False, False]), (Axis(3, "x"),))
+        cond = array([False, False, False], (Axis(3, "x"),))
         with pytest.raises(ValueError, match="non-empty"):
             compress(cond, mat, "x")
 
@@ -1140,7 +1138,7 @@ class TestCompress:
 
     def test_axis_required_when_it_cannot_be_inferred(self, mat):
         with pytest.raises(ValueError, match="`axis` is required"):
-            compress(array(jnp.array([True, False, True]), (Axis(3),)), mat)
+            compress(array([True, False, True], (Axis(3),)), mat)
 
     def test_unknown_axis_raises(self, mat):
         with pytest.raises(ValueError, match="not found"):
@@ -1148,14 +1146,14 @@ class TestCompress:
 
     def test_condition_name_must_match_selected_axis(self, mat):
         with pytest.raises(ValueError, match="does not match"):
-            compress(array(jnp.array([True, False, True, True]), (Axis(4, "z"),)), mat, "y")
+            compress(array([True, False, True, True], (Axis(4, "z"),)), mat, "y")
 
     @given(named_array_and_axis(), st.data())
     def test_result_size_is_the_number_of_true_entries(self, arr_axis, data):
         a, ax = arr_axis
         flags = data.draw(st.lists(st.booleans(), min_size=ax.size, max_size=ax.size))
         assume(any(flags))
-        cond = array(jnp.array(flags), (Axis(ax.size, ax.name),))
+        cond = array(flags, (Axis(ax.size, ax.name),))
         res = compress(cond, a, ax.name)
         idx = a.axes.index(ax)
         assert res.axes[idx] == Axis(sum(flags), ax.name)
@@ -1169,13 +1167,13 @@ class TestWhere:
         assert_named(res, mat.axes, jnp.where(mat.array > 5, mat.array, -1.0))
 
     def test_three_argument_form_broadcasts_named_axes(self, mat):
-        cond = array(jnp.array([True, False, True]), (Axis(3, "x"),))
+        cond = array([True, False, True], (Axis(3, "x"),))
         res = where(cond, mat, 0.0)
         assert res.axes == mat.axes
         np.testing.assert_array_equal(res.array, jnp.where(cond.array[:, None], mat.array, 0.0))
 
     def test_three_argument_form_with_scalar_branches(self):
-        cond = array(jnp.array([True, False]), (Axis(2, "x"),))
+        cond = array([True, False], (Axis(2, "x"),))
         assert_named(where(cond, 1.0, 2.0), (Axis(2, "x"),), jnp.array([1.0, 2.0]))
 
     def test_one_argument_form_matches_nonzero(self, mat):
@@ -1187,9 +1185,7 @@ class TestWhere:
         np.testing.assert_array_equal(cols.array, exp_cols)
 
     def test_one_argument_form_returns_one_index_array_per_axis(self):
-        cond = array(
-            jnp.zeros((2, 3, 4), dtype=bool).at[1, 2, 3].set(True), (Axis(2, "a"), Axis(3, "b"), Axis(4, "c"))
-        )
+        cond = zeros((Axis(2, "a"), Axis(3, "b"), Axis(4, "c")), dtype=bool).at[1, 2, 3].set(True)
         idx = where(cond)
         assert [int(i.array[0]) for i in idx] == [1, 2, 3]
 
@@ -1221,7 +1217,7 @@ class TestWhere:
 
     def test_scalar_condition_raises(self):
         with pytest.raises(ValueError, match="zero-dimensional"):
-            where(array(jnp.array(True), ()))
+            where(array(True, ()))
 
     @pytest.mark.parametrize("size", [1.5, True])
     def test_non_integer_size_raises(self, mat, size):
@@ -1257,12 +1253,12 @@ class TestNonzero:
         np.testing.assert_array_equal(cols.array, exp_cols)
 
     def test_works_on_numeric_input_not_just_bool(self):
-        a = array(jnp.array([0.0, 2.5, 0.0, -1.0]), (Axis(4, "x"),))
+        a = array([0.0, 2.5, 0.0, -1.0], (Axis(4, "x"),))
         (idx,) = nonzero(a)
         assert_named(idx, (Axis(2),), jnp.array([1, 3]))
 
     def test_returns_one_index_array_per_axis(self):
-        a = array(jnp.zeros((2, 3, 4)).at[1, 2, 3].set(1.0), (Axis(2, "a"), Axis(3, "b"), Axis(4, "c")))
+        a = zeros((Axis(2, "a"), Axis(3, "b"), Axis(4, "c"))).at[1, 2, 3].set(1.0)
         idx = nonzero(a)
         assert isinstance(idx, tuple)
         assert [int(i.array[0]) for i in idx] == [1, 2, 3]
@@ -1296,7 +1292,7 @@ class TestNonzero:
 
     def test_named_array_fill_value(self, mat):
         # regression: the old where-path passed fill_value straight to jnp.nonzero
-        fv = array(jnp.array(-7), ())
+        fv = array(-7, ())
         rows, _ = nonzero(mat > 8, size=4, fill_value=fv)
         assert int(rows.array[-1]) == -7
 
@@ -1328,7 +1324,7 @@ class TestNonzero:
 
     def test_scalar_input_raises(self):
         with pytest.raises(ValueError, match="zero-dimensional"):
-            nonzero(array(jnp.array(1.0), ()))
+            nonzero(array(1.0, ()))
 
     @pytest.mark.parametrize("size", [1.5, True, "3"])
     def test_non_integer_size_raises(self, mat, size):
@@ -1362,7 +1358,7 @@ class TestNonzero:
 
 class TestTopK:
     def test_values_and_indices(self):
-        a = array(jnp.array([3.0, 1.0, 2.0, 5.0]), (Axis(4, "y"),))
+        a = array([3.0, 1.0, 2.0, 5.0], (Axis(4, "y"),))
         values, indices = top_k(a, 2, "y")
         assert_named(values, (Axis(2, "y"),), jnp.array([5.0, 3.0]))
         assert_named(indices, (Axis(2, "y"),), jnp.array([3, 0]))
@@ -1394,16 +1390,16 @@ class TestTopK:
 
 
 class TestSearchsorted:
-    sorted_a = array(jnp.arange(5.0), (Axis(5, "z"),))
+    sorted_a = arange(Axis(5, "z"), dtype=jnp.float32)
 
     def test_matches_jnp_and_takes_axes_from_v(self):
-        v = array(jnp.array([1.5, 2.5, 9.0]), (Axis(3, "x"),))
+        v = array([1.5, 2.5, 9.0], (Axis(3, "x"),))
         res = searchsorted(self.sorted_a, v)
         assert_named(res, v.axes, jnp.searchsorted(jnp.arange(5.0), v.array))
 
     @pytest.mark.parametrize("side", ["left", "right"])
     def test_side(self, side):
-        v = array(jnp.array([0.0, 2.0, 4.0]), (Axis(3, "x"),))
+        v = array([0.0, 2.0, 4.0], (Axis(3, "x"),))
         res = searchsorted(self.sorted_a, v, side=side)
         np.testing.assert_array_equal(res.array, jnp.searchsorted(jnp.arange(5.0), v.array, side=side))
 
@@ -1412,9 +1408,9 @@ class TestSearchsorted:
         assert_named(res, (), jnp.array(3))
 
     def test_with_sorter(self):
-        a = array(jnp.array([3.0, 1.0, 2.0]), (Axis(3, "x"),))
-        sorter = array(jnp.array([1, 2, 0]), (Axis(3, "x"),))
-        v = array(jnp.array([1.5]), (Axis(1, "v"),))
+        a = array([3.0, 1.0, 2.0], (Axis(3, "x"),))
+        sorter = array([1, 2, 0], (Axis(3, "x"),))
+        v = array([1.5], (Axis(1, "v"),))
         res = searchsorted(a, v, sorter=sorter)
         np.testing.assert_array_equal(res.array, jnp.searchsorted(a.array, v.array, sorter=sorter.array))
 
@@ -1433,34 +1429,34 @@ class TestSearchsorted:
 
 class TestBincount:
     def test_counts_minlength_and_named_output_axis(self):
-        values = array(jnp.array([0, 1, 1, 3, 3, 3]), (Axis(6, "sample"),))
+        values = array([0, 1, 1, 3, 3, 3], (Axis(6, "sample"),))
         result = bincount(values, minlength=5, axis="bin")
 
         assert_named(result, (Axis(5, "bin"),), jnp.bincount(values.array, minlength=5))
 
     def test_weighted_counts_and_fixed_length(self):
-        values = array(jnp.array([0, 1, 1, 2]), (Axis(4, "sample"),))
-        weights = array(jnp.array([0.5, 2.0, 3.0, 4.0]), (Axis(4, "weight"),))
+        values = array([0, 1, 1, 2], (Axis(4, "sample"),))
+        weights = array([0.5, 2.0, 3.0, 4.0], (Axis(4, "weight"),))
         result = bincount(values, weights, length=5, axis=Axis(5, "bin"))
 
         expected = jnp.bincount(values.array, weights=weights.array, length=5)
         assert_named(result, (Axis(5, "bin"),), expected)
 
     def test_bad_weights_axes_and_non_1d_inputs_raise(self):
-        values = array(jnp.array([0, 1, 1]), (Axis(3, "sample"),))
+        values = array([0, 1, 1], (Axis(3, "sample"),))
         with pytest.raises(ValueError, match="same number of elements"):
-            bincount(values, array(jnp.ones(2), (Axis(2, "weight"),)))
+            bincount(values, ones(Axis(2, "weight")))
 
         with pytest.raises(ValueError, match="has size 3 but the result"):
             bincount(values, length=2, axis=Axis(3, "bin"))
 
         with pytest.raises(ValueError, match="one-dimensional"):
-            bincount(array(jnp.ones((2, 2), dtype=jnp.int32), (Axis(2, "x"), Axis(2, "y"))))
+            bincount(ones((Axis(2, "x"), Axis(2, "y")), dtype=jnp.int32))
 
 
 class TestHistogram:
     def test_counts_and_edges_match_jnp(self):
-        values = array(jnp.array([0.0, 0.5, 1.0, 1.5, 2.0]), (Axis(5, "sample"),))
+        values = array([0.0, 0.5, 1.0, 1.5, 2.0], (Axis(5, "sample"),))
         counts, edges = histogram(values, bins=2, range=(0.0, 2.0), axis="bin")
         expected_counts, expected_edges = jnp.histogram(values.array, bins=2, range=(0.0, 2.0))
 
@@ -1468,9 +1464,9 @@ class TestHistogram:
         assert_named(edges, (Axis(3, "bin"),), expected_edges)
 
     def test_named_bins_infer_output_axis_name_and_weights_are_applied(self):
-        values = array(jnp.array([0.0, 1.0, 2.0, 3.0]), (Axis(4, "sample"),))
-        weights = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (Axis(4, "weight"),))
-        bins = array(jnp.array([0.0, 2.0, 4.0]), (Axis(3, "edges"),))
+        values = array([0.0, 1.0, 2.0, 3.0], (Axis(4, "sample"),))
+        weights = array([1.0, 2.0, 3.0, 4.0], (Axis(4, "weight"),))
+        bins = array([0.0, 2.0, 4.0], (Axis(3, "edges"),))
         counts, edges = histogram(values, bins=bins, weights=weights)
 
         expected_counts, expected_edges = jnp.histogram(values.array, bins=bins.array, weights=weights.array)
@@ -1478,8 +1474,8 @@ class TestHistogram:
         assert_named(edges, (Axis(3, "edges"),), expected_edges)
 
     def test_density_and_bad_weight_or_axis_sizes(self):
-        values = array(jnp.array([0.0, 1.0, 2.0, 3.0]), (Axis(4, "sample"),))
-        weights = array(jnp.ones(3), (Axis(3, "weight"),))
+        values = array([0.0, 1.0, 2.0, 3.0], (Axis(4, "sample"),))
+        weights = ones(Axis(3, "weight"))
         with pytest.raises(ValueError, match="same number of elements"):
             histogram(values, weights=weights)
 
@@ -1493,25 +1489,25 @@ class TestHistogram:
 
 class TestHistogramBinEdges:
     def test_edges_match_jnp_and_named_bin_edges_infer_axis(self):
-        values = array(jnp.array([0.0, 1.0, 2.0, 3.0]), (Axis(4, "sample"),))
+        values = array([0.0, 1.0, 2.0, 3.0], (Axis(4, "sample"),))
         edges = histogram_bin_edges(values, bins=4, range=(0.0, 4.0), axis="bin")
         expected = jnp.histogram_bin_edges(values.array, bins=4, range=(0.0, 4.0))
         assert_named(edges, (Axis(5, "bin"),), expected)
 
-        named_bins = array(jnp.array([0.0, 1.0, 3.0]), (Axis(3, "limits"),))
+        named_bins = array([0.0, 1.0, 3.0], (Axis(3, "limits"),))
         inferred = histogram_bin_edges(values, bins=named_bins)
         assert inferred.axes == (Axis(3, "limits"),)
 
     def test_axis_object_must_match_edge_count(self):
-        values = array(jnp.arange(4.0), (Axis(4, "sample"),))
+        values = arange(Axis(4, "sample"), dtype=jnp.float32)
         with pytest.raises(ValueError, match="has size 4 but the result"):
             histogram_bin_edges(values, bins=2, axis=Axis(4, "bin"))
 
 
 class TestHistogram2D:
     def test_counts_and_edges_match_jnp(self):
-        x = array(jnp.array([0.0, 0.5, 1.0, 1.5]), (Axis(4, "x_sample"),))
-        y = array(jnp.array([0.0, 1.0, 0.5, 1.5]), (Axis(4, "y_sample"),))
+        x = array([0.0, 0.5, 1.0, 1.5], (Axis(4, "x_sample"),))
+        y = array([0.0, 1.0, 0.5, 1.5], (Axis(4, "y_sample"),))
         result, xedges, yedges = histogram2d(
             x, y, bins=(2, 3), range=((0.0, 2.0), (0.0, 2.0)), axes=("x_bin", "y_bin")
         )
@@ -1524,25 +1520,27 @@ class TestHistogram2D:
         assert_named(yedges, (Axis(4, "y_bin"),), expected_yedges)
 
     def test_weights_density_and_invalid_sizes(self):
-        x = array(jnp.array([0.0, 0.5, 1.0]), (Axis(3, "x"),))
-        y = array(jnp.array([0.0, 0.5, 1.0]), (Axis(3, "y"),))
-        weights = array(jnp.array([1.0, 2.0, 3.0]), (Axis(3, "weight"),))
+        x = array([0.0, 0.5, 1.0], (Axis(3, "x"),))
+        y = array([0.0, 0.5, 1.0], (Axis(3, "y"),))
+        weights = array([1.0, 2.0, 3.0], (Axis(3, "weight"),))
         result, _, _ = histogram2d(x, y, bins=2, weights=weights, density=True, axes=("row", "col"))
         expected, _, _ = jnp.histogram2d(x.array, y.array, bins=2, weights=weights.array, density=True)
         assert_named(result, (Axis(2, "row"), Axis(2, "col")), expected)
 
         with pytest.raises(ValueError, match="same number of elements"):
-            histogram2d(x, array(jnp.arange(2.0), (Axis(2, "y"),)))
+            histogram2d(x, arange(Axis(2, "y"), dtype=jnp.float32))
         with pytest.raises(ValueError, match="axis has size"):
             histogram2d(x, y, bins=2, axes=(Axis(3, "row"), "col"))
 
 
 class TestHistogramDD:
     def test_counts_and_edges_match_jnp(self):
-        samples = jnp.array([[0.0, 0.0], [0.25, 0.5], [0.75, 0.25], [1.0, 1.0]])
-        named_samples = array(samples, (Axis(4, "sample"), Axis(2, "coordinate")))
+        named_samples = array(
+            [[0.0, 0.0], [0.25, 0.5], [0.75, 0.25], [1.0, 1.0]],
+            (Axis(4, "sample"), Axis(2, "coordinate")),
+        )
         result, edges = histogramdd(named_samples, bins=(2, 3), axes=("x_bin", "y_bin"))
-        expected, expected_edges = jnp.histogramdd(samples, bins=(2, 3))
+        expected, expected_edges = jnp.histogramdd(named_samples.array, bins=(2, 3))
 
         assert_named(result, (Axis(2, "x_bin"), Axis(3, "y_bin")), expected)
         assert len(edges) == 2
@@ -1553,19 +1551,19 @@ class TestHistogramDD:
         samples = array(
             jnp.array([[0.0, 0.0], [0.25, 0.5], [0.75, 0.25], [1.0, 1.0]]), (Axis(4, "sample"), Axis(2, "coordinate"))
         )
-        weights = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (Axis(4, "weight"),))
+        weights = array([1.0, 2.0, 3.0, 4.0], (Axis(4, "weight"),))
         result, edges = histogramdd(samples, bins=2, weights=weights, density=True, axes=("row", "col"))
         expected, _ = jnp.histogramdd(samples.array, bins=2, weights=weights.array, density=True)
         assert_named(result, (Axis(2, "row"), Axis(2, "col")), expected)
         assert [edge.axes for edge in edges] == [(Axis(3, "row"),), (Axis(3, "col"),)]
 
     def test_invalid_sample_weights_and_axis_count_raise(self):
-        samples = array(jnp.ones((3, 2)), (Axis(3, "sample"), Axis(2, "coordinate")))
+        samples = ones((Axis(3, "sample"), Axis(2, "coordinate")))
         with pytest.raises(ValueError, match="one entry per sample"):
-            histogramdd(samples, weights=array(jnp.ones(2), (Axis(2, "weight"),)))
+            histogramdd(samples, weights=ones(Axis(2, "weight")))
 
         with pytest.raises(ValueError, match="sample must have shape"):
-            histogramdd(array(jnp.ones(3), (Axis(3, "sample"),)))
+            histogramdd(ones(Axis(3, "sample")))
 
         with pytest.raises(ValueError, match="got 1 output axes"):
             histogramdd(samples, bins=2, axes=("only_one",))

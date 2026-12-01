@@ -6,13 +6,16 @@ from ainmax import Axis, axis_names, axis_sizes
 from ainmax._src.feidhm.indexing import NamedIndexUpdateHelper
 from ainmax._src.feidhm.methods import register_namedarray_methods
 from ainmax.feidhm import (
+    arange,
     array,
     choose,
     diagonal,
     dynamic_slice,
     dynamic_update_slice,
+    full,
     identity,
     ones,
+    reshape,
     take,
     take_along_axis,
     zeros,
@@ -23,6 +26,11 @@ from util import assert_named
 
 register_namedarray_methods()
 del register_namedarray_methods
+
+
+def _grid(*axes):
+    size = int(np.prod(axis_sizes(axes)))
+    return reshape(arange(Axis(size), dtype=jnp.float32), axes)
 
 
 class TestBasicGetitem:
@@ -81,7 +89,7 @@ class TestBasicGetitem:
         assert jnp.array_equal(res.array, named_3d.array[:, :, -1])
 
     def test_traced_slice_bound_redirects_to_dynamic_slice_in_error(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
 
         @jax.jit
         def f(start):
@@ -109,7 +117,7 @@ class TestAt:
         a = ones((x4, y8))
         ref = NamedIndexUpdateHelper(a)[{"x": slice(1, 3)}]
         # value has only the "y" axis -- must broadcast across the sliced "x" axis
-        value = array(jnp.arange(8.0), (y8,))
+        value = arange(y8, dtype=jnp.float32)
 
         updated = ref.set(value)
 
@@ -120,34 +128,34 @@ class TestAt:
     def test_add_accumulates_rather_than_overwrites(self, x4):
         a = ones(x4)
         ref = NamedIndexUpdateHelper(a)[{"x": slice(0, 2)}]
-        updated = ref.add(array(jnp.array([1.0, 1.0]), (Axis(2, "x"),)))
+        updated = ref.add(array([1.0, 1.0], (Axis(2, "x"),)))
         assert jnp.array_equal(updated.array, jnp.array([2.0, 2.0, 1.0, 1.0]))
 
 
 class TestAdvancedIndexing:
     def test_bare_array_positionally_gives_anonymous_axis(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = _grid(x4, y8)
         res = a[jnp.array([0, 2]), :]
         assert res.axes == (Axis(2), y8)
         assert jnp.array_equal(res.array, a.array[jnp.array([0, 2]), :])
 
     def test_named_index_positionally_keeps_its_name(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
-        idx = array(jnp.array([0, 2]), (Axis(2, "k"),))
+        a = _grid(x4, y8)
+        idx = array([0, 2], (Axis(2, "k"),))
         res = a[idx, :]
         assert res.axes == (Axis(2, "k"), y8)
 
     def test_contiguous_consumed_axes_insert_broadcast_axes_in_place(self, x4, y8, z16):
-        a = array(jnp.arange(4 * 8 * 16).reshape(4, 8, 16), (x4, y8, z16))
-        idx = array(jnp.array([0, 1]), (Axis(2, "k"),))
+        a = _grid(x4, y8, z16)
+        idx = array([0, 1], (Axis(2, "k"),))
         # consumed positions = {1} (just "y") -- trivially contiguous
         res = a[:, idx, :]
         assert res.axes == (x4, Axis(2, "k"), z16)
 
     def test_noncontiguous_consumed_axes_move_broadcast_axes_to_front(self, x4, y8, z16):
-        a = array(jnp.arange(4 * 8 * 16).reshape(4, 8, 16), (x4, y8, z16))
-        idx_x = array(jnp.array([0, 1]), (Axis(2, "k"),))
-        idx_z = array(jnp.array([0, 1]), (Axis(2, "k"),))
+        a = _grid(x4, y8, z16)
+        idx_x = array([0, 1], (Axis(2, "k"),))
+        idx_z = array([0, 1], (Axis(2, "k"),))
         # consumed positions = {0, 2}, interleaved with the kept "y" axis at 1
         res = a[idx_x, :, idx_z]
         assert res.axes == (Axis(2, "k"), y8)
@@ -158,8 +166,8 @@ class TestAdvancedIndexing:
         # "batch" is shared between `weights`'s own axis and `idx`'s own axis,
         # and is left fully unconstrained on `weights` -- so it should be
         # promoted into an aligned gather, not broadcast as an independent axis.
-        weights = array(jnp.arange(12.0).reshape(3, 4), (Axis(3, "batch"), Axis(4, "vocab")))
-        idx = array(jnp.array([[0, 1], [1, 2], [3, 0]]), (Axis(3, "batch"), Axis(2, "k")))
+        weights = _grid(Axis(3, "batch"), Axis(4, "vocab"))
+        idx = array([[0, 1], [1, 2], [3, 0]], (Axis(3, "batch"), Axis(2, "k")))
 
         res = weights[{"vocab": idx}]
 
@@ -171,13 +179,13 @@ class TestAdvancedIndexing:
         # "batch" is shared, but the caller explicitly bounded `weights`'s own
         # "batch" axis -- that's a real conflict, not something to silently
         # resolve one way or the other.
-        weights = array(jnp.arange(12.0).reshape(3, 4), (Axis(3, "batch"), Axis(4, "vocab")))
-        idx = array(jnp.array([[0, 1], [1, 0]]), (Axis(2, "batch"), Axis(2, "k")))
+        weights = _grid(Axis(3, "batch"), Axis(4, "vocab"))
+        idx = array([[0, 1], [1, 0]], (Axis(2, "batch"), Axis(2, "k")))
         with pytest.raises(ValueError):
             weights[{"batch": slice(0, 2), "vocab": idx}]
 
     def test_dict_form_advanced_index_must_be_named_array(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = _grid(x4, y8)
         with pytest.raises(TypeError, match="NamedArray"):
             a[{"x": jnp.array([0, 1])}]
 
@@ -200,29 +208,29 @@ class TestGetitemAtParity:
 
 class TestDynamicSlice:
     def test_matches_lax_dynamic_slice(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = _grid(x4, y8)
         res = dynamic_slice(a, start={"y": 2}, length={"y": 3})
         assert res.axes == (x4, Axis(3, "y"))
         assert jnp.array_equal(res.array, jax.lax.dynamic_slice(a.array, (0, 2), (4, 3)))
 
     def test_unspecified_axes_read_in_full(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = _grid(x4, y8)
         res = dynamic_slice(a, start={"y": 0}, length={"y": 8})
         assert res.axes == (x4, y8)
 
     def test_mismatched_start_and_length_axes_raises(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
         with pytest.raises(ValueError, match="same axes"):
             dynamic_slice(a, start={"x": 0}, length={})
 
     def test_out_of_bounds_start_is_clamped_not_raised(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
         res = dynamic_slice(a, start={"x": 100}, length={"x": 2})
         # clamped to the last valid start (2), matching lax.dynamic_slice's own contract
         assert jnp.array_equal(res.array, jnp.array([2.0, 3.0]))
 
     def test_traced_start_works_under_jit(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
 
         @jax.jit
         def f(start):
@@ -234,22 +242,22 @@ class TestDynamicSlice:
 class TestDynamicUpdateSlice:
     def test_matches_lax_dynamic_update_slice(self, x4):
         a = zeros(x4)
-        update = array(jnp.array([9.0, 9.0]), (Axis(2, "x"),))
+        update = array([9.0, 9.0], (Axis(2, "x"),))
         res = dynamic_update_slice(a, update, start={"x": 1})
         assert jnp.array_equal(res.array, jnp.array([0.0, 9.0, 9.0, 0.0]))
         assert res.axes == a.axes
 
     def test_axis_name_mismatch_raises(self, x4):
         a = zeros(x4)
-        update = array(jnp.array([9.0, 9.0]), (Axis(2, "not_x"),))
+        update = array([9.0, 9.0], (Axis(2, "not_x"),))
         with pytest.raises(ValueError, match="names disagree"):
             dynamic_update_slice(a, update, start={"x": 0})
 
 
 class TestTake:
     def test_named_index_axes_replace_the_gathered_axis(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
-        idx = array(jnp.array([[0, 1], [2, 3]]), (Axis(2, "batch"), Axis(2, "k")))
+        a = _grid(x4, y8)
+        idx = array([[0, 1], [2, 3]], (Axis(2, "batch"), Axis(2, "k")))
 
         res = take(a, "x", idx)
 
@@ -257,16 +265,16 @@ class TestTake:
         assert jnp.array_equal(res.array, jnp.take(a.array, idx.array, axis=0))
 
     def test_anonymous_index_gives_anonymous_output_axis(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
-        idx = array(jnp.array([0, 2]), (Axis(2),))
+        a = _grid(x4, y8)
+        idx = array([0, 2], (Axis(2),))
 
         res = take(a, "x", idx)
 
         assert res.axes == (Axis(2), y8)
 
     def test_name_collision_with_surviving_axis_raises(self, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
-        idx = array(jnp.array([0, 1]), (y8.resize(2),))  # named "y", collides with a's own "y"
+        a = _grid(x4, y8)
+        idx = array([0, 1], (y8.resize(2),))  # named "y", collides with a's own "y"
 
         with pytest.raises(ValueError):
             take(a, "x", idx)
@@ -274,7 +282,7 @@ class TestTake:
 
 class TestTakeAlongAxis:
     def test_matches_jnp_reference(self, x4, y8):
-        a = array(jnp.array([[3.0, 1.0, 2.0], [6.0, 5.0, 4.0]]), (Axis(2, "batch"), Axis(3, "t")))
+        a = array([[3.0, 1.0, 2.0], [6.0, 5.0, 4.0]], (Axis(2, "batch"), Axis(3, "t")))
         order = array(jnp.argsort(a.array, axis=1), (Axis(2, "batch"), Axis(3, "t")))
 
         res = take_along_axis(a, order, axis="t")
@@ -289,7 +297,7 @@ class TestTakeAlongAxis:
             take_along_axis(a, bad_indices, axis="t")
 
     def test_gathered_axis_may_resize(self):
-        a = array(jnp.arange(6.0).reshape(2, 3), (Axis(2, "batch"), Axis(3, "t")))
+        a = _grid(Axis(2, "batch"), Axis(3, "t"))
         indices = zeros((Axis(2, "batch"), Axis(1, "t")), dtype=jnp.int32)
         res = take_along_axis(a, indices, axis="t")
         assert res.axes == (Axis(2, "batch"), Axis(1, "t"))
@@ -321,11 +329,10 @@ class TestAdvancedIndexingShapeAgreement:
     @given(_basic_or_advanced_3d_key())
     def test_output_axes_shape_matches_real_array_indexing(self, case):
         axes, key = case
-        data = jnp.arange(int(np.prod(axis_sizes(axes)))).reshape(axis_sizes(axes))
-        a = array(data, axes)
+        a = _grid(*axes)
 
         result = a[key]
-        real = data[key]
+        real = a.array[key]
 
         assert result.shape == real.shape
         assert axis_sizes(result.axes) == real.shape
@@ -357,15 +364,12 @@ class TestDiagonal:
         ],
     )
     def test_rectangular_offsets_match_jnp(self, shape, offset):
-        a = array(
-            jnp.arange(shape[0] * shape[1], dtype=jnp.float32).reshape(shape),
-            (Axis(shape[0], "x"), Axis(shape[1], "y")),
-        )
+        a = _grid(Axis(shape[0], "x"), Axis(shape[1], "y"))
         res = diagonal(a, "x", "y", offset=offset)
         np.testing.assert_array_equal(res.array, jnp.diagonal(a.array, offset))
 
     def test_batch_axes_are_kept_and_diagonal_axis_is_last(self):
-        a = array(jnp.arange(18.0).reshape(2, 3, 3), (Axis(2, "b"), Axis(3, "x"), Axis(3, "w")))
+        a = _grid(Axis(2, "b"), Axis(3, "x"), Axis(3, "w"))
         res = diagonal(a, "x", "w", "d")
         assert_named(res, (Axis(2, "b"), Axis(3, "d")), jnp.diagonal(a.array, axis1=1, axis2=2))
 
@@ -389,31 +393,31 @@ class TestDiagonal:
 class TestChoose:
     def test_matches_jnp(self):
         x = Axis(4, "x")
-        idx = array(jnp.array([0, 1, 2, 1]), (x,))
-        choices = [array(jnp.full(4, float(i)), (x,)) for i in range(3)]
+        idx = array([0, 1, 2, 1], (x,))
+        choices = [full(x, float(i)) for i in range(3)]
         res = choose(idx, choices)
         assert_named(res, (x,), jnp.array([0.0, 1.0, 2.0, 1.0]))
 
     @pytest.mark.parametrize("mode", ["clip", "wrap"])
     def test_out_of_bounds_modes(self, mode):
         x = Axis(3, "x")
-        idx = array(jnp.array([0, 5, -1]), (x,))
+        idx = array([0, 5, -1], (x,))
         choices = [ones(x), zeros(x)]
         res = choose(idx, choices, mode=mode)
         expected = jnp.choose(jnp.array([0, 5, -1]), [jnp.ones(3), jnp.zeros(3)], mode=mode)
         np.testing.assert_array_equal(res.array, expected)
 
     def test_choices_with_other_axes_are_broadcast(self):
-        idx = array(jnp.array([0, 1, 0]), (Axis(3, "x"),))
+        idx = array([0, 1, 0], (Axis(3, "x"),))
         choices = [ones(Axis(4, "y")), zeros(Axis(4, "y"))]
         res = choose(idx, choices)
         assert res.axes == (Axis(3, "x"), Axis(4, "y"))
         np.testing.assert_array_equal(res.array, jnp.array([[1.0] * 4, [0.0] * 4, [1.0] * 4]))
 
     def test_python_scalar_choices(self):
-        idx = array(jnp.array([1, 0]), (Axis(2, "x"),))
+        idx = array([1, 0], (Axis(2, "x"),))
         np.testing.assert_array_equal(choose(idx, [10.0, 20.0]).array, jnp.array([20.0, 10.0]))
 
     def test_no_choices_raises(self):
         with pytest.raises(ValueError, match="at least one choice"):
-            choose(array(jnp.array([0]), (Axis(1, "x"),)), [])
+            choose(array([0], (Axis(1, "x"),)), [])

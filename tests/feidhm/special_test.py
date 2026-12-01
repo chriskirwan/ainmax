@@ -133,8 +133,12 @@ def test_binary_special_grad(record: SpecialBinaryRecord) -> None:
 
 
 def test_logsumexp_matches_reference() -> None:
-    x = array(jnp.arange(12.0, dtype=jnp.float64).reshape(3, 4), (Axis(3, "batch"), Axis(4, "x")))
-    b = array(jnp.linspace(1.0, 2.0, 4, dtype=jnp.float64), (Axis(4, "x"),))
+    x = array(
+        [[0.0, 1.0, 2.0, 3.0], [4.0, 5.0, 6.0, 7.0], [8.0, 9.0, 10.0, 11.0]],
+        (Axis(3, "batch"), Axis(4, "x")),
+        dtype=jnp.float64,
+    )
+    b = array([1.0, 4.0 / 3.0, 5.0 / 3.0, 2.0], (Axis(4, "x"),), dtype=jnp.float64)
 
     got = special.logsumexp(x, axis="x", b=b)
     want = jspecial.logsumexp(x.array, axis=1, b=b.array)

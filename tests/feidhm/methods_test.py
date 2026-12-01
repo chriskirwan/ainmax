@@ -63,8 +63,8 @@ UNARY_OPERATOR_IDS = ["neg", "pos", "abs"]
 class TestFloatBinaryOperatorDispatch:
     @pytest.mark.parametrize("py_op,ufunc", FLOAT_OPERATORS, ids=FLOAT_OPERATOR_IDS)
     def test_forward(self, x4, py_op, ufunc):
-        a = array(jnp.array([4.0, 9.0, 16.0, 25.0]), (x4,))
-        b = array(jnp.array([2.0, 3.0, 4.0, 5.0]), (x4,))
+        a = array([4.0, 9.0, 16.0, 25.0], (x4,))
+        b = array([2.0, 3.0, 4.0, 5.0], (x4,))
 
         got = py_op(a, b)
         want = ufunc(a, b)
@@ -74,7 +74,7 @@ class TestFloatBinaryOperatorDispatch:
 
     @pytest.mark.parametrize("py_op,ufunc", FLOAT_OPERATORS, ids=FLOAT_OPERATOR_IDS)
     def test_reflected_when_lhs_is_a_bare_python_scalar(self, x4, py_op, ufunc):
-        a = array(jnp.array([4.0, 9.0, 16.0, 25.0]), (x4,))
+        a = array([4.0, 9.0, 16.0, 25.0], (x4,))
 
         # `2.0.__op__(a)` returns NotImplemented (a `float` doesn't know
         # about NamedArray), so Python falls back to `a.__rop__(2.0)`.
@@ -88,8 +88,8 @@ class TestFloatBinaryOperatorDispatch:
 class TestIntBinaryOperatorDispatch:
     @pytest.mark.parametrize("py_op,ufunc", INT_FORWARD_OPERATORS, ids=INT_FORWARD_OPERATOR_IDS)
     def test_forward(self, x4, py_op, ufunc):
-        a = array(jnp.array([12, 9, 20, 5], dtype=jnp.int32), (x4,))
-        b = array(jnp.array([3, 2, 1, 4], dtype=jnp.int32), (x4,))
+        a = array([12, 9, 20, 5], (x4,), dtype=jnp.int32)
+        b = array([3, 2, 1, 4], (x4,), dtype=jnp.int32)
 
         got = py_op(a, b)
         want = ufunc(a, b)
@@ -98,7 +98,7 @@ class TestIntBinaryOperatorDispatch:
 
     @pytest.mark.parametrize("py_op,ufunc", INT_REFLECTED_OPERATORS, ids=INT_REFLECTED_OPERATOR_IDS)
     def test_reflected_when_lhs_is_a_bare_python_scalar(self, x4, py_op, ufunc):
-        a = array(jnp.array([12, 9, 20, 5], dtype=jnp.int32), (x4,))
+        a = array([12, 9, 20, 5], (x4,), dtype=jnp.int32)
 
         got = py_op(3, a)
         want = ufunc(3, a)
@@ -112,7 +112,7 @@ class TestReflectedShiftOperators:
     dedicated (rather than table-driven) tests."""
 
     def test_rlshift_reverses_argument_order(self, x4):
-        a = array(jnp.array([1, 2, 3, 4], dtype=jnp.int32), (x4,))
+        a = array([1, 2, 3, 4], (x4,), dtype=jnp.int32)
 
         got = 3 << a  # dispatches to `a.__rlshift__(3)`
         want = ufuncs.left_shift(3, a)
@@ -120,7 +120,7 @@ class TestReflectedShiftOperators:
         assert jnp.array_equal(got.array, want.array)
 
     def test_rrshift_reverses_argument_order(self, x4):
-        a = array(jnp.array([1, 2, 3, 4], dtype=jnp.int32), (x4,))
+        a = array([1, 2, 3, 4], (x4,), dtype=jnp.int32)
 
         got = 64 >> a  # dispatches to `a.__rrshift__(64)`
         want = ufuncs.right_shift(64, a)
@@ -131,8 +131,8 @@ class TestReflectedShiftOperators:
 class TestComparisonOperatorDispatch:
     @pytest.mark.parametrize("py_op,ufunc", COMPARISON_OPERATORS, ids=COMPARISON_OPERATOR_IDS)
     def test_dispatch(self, x4, py_op, ufunc):
-        a = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (x4,))
-        b = array(jnp.array([4.0, 3.0, 3.0, 1.0]), (x4,))
+        a = array([1.0, 2.0, 3.0, 4.0], (x4,))
+        b = array([4.0, 3.0, 3.0, 1.0], (x4,))
 
         got = py_op(a, b)
         want = ufunc(a, b)
@@ -143,7 +143,7 @@ class TestComparisonOperatorDispatch:
 class TestUnaryOperatorDispatch:
     @pytest.mark.parametrize("py_op,ufunc", UNARY_OPERATORS, ids=UNARY_OPERATOR_IDS)
     def test_dispatch(self, x4, py_op, ufunc):
-        a = array(jnp.array([-2.0, -1.0, 0.0, 3.0]), (x4,))
+        a = array([-2.0, -1.0, 0.0, 3.0], (x4,))
 
         got = py_op(a)
         want = ufunc(a)
@@ -152,7 +152,7 @@ class TestUnaryOperatorDispatch:
         assert got.axes == want.axes
 
     def test_invert_dispatches_for_bool_arrays(self, x4):
-        a = array(jnp.array([True, False, True, False]), (x4,))
+        a = array([True, False, True, False], (x4,))
 
         got = ~a
         want = ufuncs.invert(a)

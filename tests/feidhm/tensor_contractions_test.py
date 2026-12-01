@@ -2,10 +2,11 @@ import jax
 import jax.numpy as jnp
 import jax.test_util as jtu
 import pytest
-from ainmax import Axis, axis_sizes, sharding
+from ainmax import Axis, random, sharding
 from ainmax.feidhm import (
     array,
     dot,
+    identity,
     matmul,
     ones,
     outer,
@@ -14,7 +15,7 @@ from ainmax.feidhm import (
 )
 from hypothesis import given, strategies as st
 from jax import P
-from util import assert_close as _assert_close, named
+from util import assert_close as _assert_close
 
 
 def _rand(seed, shape, dtype=jnp.float32):
@@ -22,7 +23,7 @@ def _rand(seed, shape, dtype=jnp.float32):
 
 
 def _named_rand(seed, *axes):
-    return named(_rand(seed, axis_sizes(axes)), *axes)
+    return random.normal(jax.random.key(seed), axes)
 
 
 class TestDot:
@@ -87,8 +88,8 @@ class TestDot:
         assert res.axes == (i, k)
 
     def test_anonymous_axes_can_be_contracted_by_position(self):
-        a = array(_rand(0, (3, 4)), (Axis(3), Axis(4)))
-        b = array(_rand(1, (4, 5)), (Axis(4), Axis(5)))
+        a = _named_rand(0, Axis(3), Axis(4))
+        b = _named_rand(1, Axis(4), Axis(5))
 
         res = dot(a, b, (((1,), (0,)), ((), ())))
 
@@ -164,7 +165,7 @@ class TestDot:
 
     def test_axis_in_both_contract_and_batch_raises(self, x4):
         a = _named_rand(0, x4)
-        b = array(_rand(1, (4,)), (Axis(4),))
+        b = _named_rand(1, Axis(4))
         with pytest.raises(ValueError, match="both contracting and batch"):
             dot(a, b, ((("x",), (0,)), (("x",), (0,))))
 
@@ -315,8 +316,8 @@ class TestVecdot:
 
     def test_anonymous_trailing_axes_are_batched_positionally(self):
         j = Axis(4, "j")
-        a = array(_rand(0, (3, 4)), (Axis(3), j))
-        b = array(_rand(1, (3, 4)), (Axis(3), j))
+        a = _named_rand(0, Axis(3), j)
+        b = _named_rand(1, Axis(3), j)
 
         res = vecdot(a, b, "j")
 
@@ -463,8 +464,8 @@ class TestOuter:
         _assert_close(res.array, jnp.einsum("ij,k->ijk", a.array, b.array))
 
     def test_anonymous_axes_never_collide(self):
-        a = array(_rand(0, (3,)), (Axis(3),))
-        b = array(_rand(1, (3,)), (Axis(3),))
+        a = _named_rand(0, Axis(3))
+        b = _named_rand(1, Axis(3))
 
         res = outer(a, b)
 
@@ -569,7 +570,7 @@ class TestTrace:
         _assert_close(res.array, jnp.trace(a.array, axis1=-2, axis2=-1))
 
     def test_anonymous_axes_by_position(self):
-        a = array(_rand(0, (4, 4, 3)), (Axis(4), Axis(4), Axis(3)))
+        a = _named_rand(0, Axis(4), Axis(4), Axis(3))
 
         res = trace(a, axis1=0, axis2=1)
 
@@ -622,5 +623,5 @@ class TestTrace:
 
     @given(st.integers(min_value=1, max_value=6))
     def test_trace_of_identity_is_its_size(self, n):
-        a = array(jnp.eye(n), (Axis(n, "i"), Axis(n, "j")))
+        a = identity({"i": n, "j": n})
         assert float(trace(a).array) == n

@@ -23,7 +23,7 @@ from ainmax._src.feidhm.fft import (
     rfftfreq,
     rfftn,
 )
-from ainmax.feidhm import array
+from ainmax.feidhm import arange, array, cos, ones, reshape, sin
 from hypothesis import given, strategies as st
 from strategies import named_array_and_axis, named_arrays
 
@@ -33,13 +33,13 @@ BATCH, TIME, SPACE = Axis(3, "batch"), Axis(8, "time"), Axis(6, "space")
 
 @pytest.fixture
 def real():
-    data = jnp.sin(jnp.arange(3 * 8 * 6, dtype=jnp.float32)).reshape(3, 8, 6)
-    return array(data, (BATCH, TIME, SPACE))
+    data = sin(arange(Axis(3 * 8 * 6), dtype=jnp.float32))
+    return reshape(data, (BATCH, TIME, SPACE))
 
 
 @pytest.fixture
 def cplx(real):
-    return array(real.array * (1 + 0.5j) + jnp.cos(real.array), real.axes)
+    return real * (1 + 0.5j) + cos(real)
 
 
 def _close(got, want, tol=1e-5):
@@ -91,7 +91,7 @@ class TestOneDimensional:
         assert ihfft(real, axis="space").axes[2] == Axis(4, "space")
 
     def test_anonymous_axes_stay_anonymous(self):
-        x = array(jnp.arange(8.0), (Axis(8),))
+        x = arange(Axis(8), dtype=jnp.float32)
         assert rfft(x).axes == (Axis(5),)
         assert fft(x, n=4, axis=0).axes == (Axis(4),)
 
@@ -285,7 +285,7 @@ class TestFrequencies:
         assert freqs.axes[0] == spectrum.axes[1]
 
     def test_spacing_may_be_a_scalar_named_array_and_dtype_is_forwarded(self):
-        d = array(jnp.array(0.5), ())
+        d = array(0.5, ())
         _close(fftfreq(Axis(8, "t"), d).array, jnp.fft.fftfreq(8, 0.5))
         assert fftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
         assert rfftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
@@ -296,7 +296,7 @@ class TestFrequencies:
         with pytest.raises(ValueError, match="out_axis"):
             rfftfreq(Axis(4, "t"), out_axis=Axis(4, "k"))
         with pytest.raises(TypeError):
-            fftfreq(Axis(4, "t"), array(jnp.ones(2), (Axis(2, "d"),)))
+            fftfreq(Axis(4, "t"), ones(Axis(2, "d")))
 
     def test_anonymous_axis(self):
         assert fftfreq(Axis(5)).axes == (Axis(5),)
