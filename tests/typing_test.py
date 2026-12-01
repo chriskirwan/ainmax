@@ -1,6 +1,5 @@
 import ainmax as anx
 import pytest
-from ainmax._src.feidhm.creation import ones
 from ainmax._src.typing import (
     _make_dtype,
     _make_named_array_type,
@@ -13,6 +12,7 @@ from ainmax._src.typing import (
     NamedAxisSpec,
     Shaped,
 )
+from ainmax.feidhm import ones
 from beartype import beartype
 from jaxtyping import jaxtyped, TypeCheckError
 from jaxtyping._storage import pop_shape_memo, push_shape_memo
