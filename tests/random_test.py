@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 from ainmax import Axis, axis_indices
 from ainmax._src import random as axrandom
-from ainmax.feidhm import array, transpose
+from ainmax.feidhm import arange, array, broadcast_to, full, identity, log, ones, transpose, zeros
 from ainmax.sharding import PM
 from hypothesis import given, settings, strategies as st
 from jax import NamedSharding, P
@@ -392,28 +392,28 @@ class TestParameterBroadcasting:
     """`_sample` aligns parameters to ``shape`` by *axis name*, never by position."""
 
     def test_parameter_axes_missing_from_shape_are_appended(self, key, x4, y5):
-        lo = array(jnp.arange(5.0), (y5,))
+        lo = arange(y5)
         got = axrandom.uniform(key, (x4,), None, lo, lo + 1.0)
         assert got.axes == (x4, y5)
 
     def test_scalar_shape_takes_its_axes_from_the_parameters(self, key, y5):
-        lo = array(jnp.arange(5.0), (y5,))
+        lo = arange(y5)
         got = axrandom.uniform(key, (), None, lo, lo + 1.0)
         assert got.axes == (y5,)
 
     def test_shape_order_wins_over_parameter_order(self, key, x4, y5):
-        lo = array(jnp.zeros((5, 4)), (y5, x4))
+        lo = zeros((y5, x4))
         got = axrandom.uniform(key, (x4, y5), None, lo, lo + 1.0)
         assert got.axes == (x4, y5)
 
     def test_named_scalar_parameter_equals_python_scalar(self, key, x4):
-        named_scalar = array(jnp.asarray(0.3), ())
+        named_scalar = array(0.3, ())
         np.testing.assert_array_equal(
             axrandom.bernoulli(key, x4, named_scalar).array, axrandom.bernoulli(key, x4, 0.3).array
         )
 
     def test_incompatible_parameter_size_raises(self, key, x4):
-        bad = array(jnp.zeros(5), (Axis(5, "x"),))
+        bad = zeros(Axis(5, "x"))
         with pytest.raises(ValueError, match="Incompatible sizes"):
             axrandom.uniform(key, (x4,), None, bad, 1.0)
 
@@ -454,7 +454,7 @@ class TestParametricSamplers:
 
     @pytest.mark.parametrize("name,params,ref", ARRAY_PARAM_CASES)
     def test_named_array_parameters_match_jax_reference(self, key, name, params, ref, x4):
-        named_params = tuple(array(jnp.full((4,), p), (x4,)) for p in params)
+        named_params = tuple(full(x4, p) for p in params)
         got = call_sampler(name, key, (x4,), named_params)
         expected = ref(key, (4,), *(jnp.full((4,), p) for p in params))
         assert_named(got, (x4,))
@@ -462,7 +462,7 @@ class TestParametricSamplers:
 
     @pytest.mark.parametrize("name,params,ref", ARRAY_PARAM_CASES)
     def test_parameter_on_an_extra_axis_is_broadcast_along_it(self, key, name, params, ref, x4, y5):
-        named_params = tuple(array(jnp.full((5,), p), (y5,)) for p in params)
+        named_params = tuple(full(y5, p) for p in params)
         got = call_sampler(name, key, (x4,), named_params)
         expected = ref(key, (4, 5), *(jnp.full((4, 5), p) for p in params))
         assert_named(got, (x4, y5))
@@ -511,24 +511,24 @@ class TestParametricSamplers:
         assert r.min() >= -3 and r.max() < 4
 
     def test_per_element_randint_bounds(self, key, x4):
-        lo = array(jnp.array([0, 10, 20, 30]), (x4,))
-        hi = array(jnp.array([5, 15, 25, 35]), (x4,))
+        lo = array([0, 10, 20, 30], (x4,))
+        hi = array([5, 15, 25, 35], (x4,))
         r = np.asarray(axrandom.randint(key, (Axis(1000, "s"), x4), lo, hi).array)
         assert np.all(r >= np.array([0, 10, 20, 30])) and np.all(r < np.array([5, 15, 25, 35]))
 
     def test_truncated_normal_respects_per_element_bounds(self, key, x4):
-        lo = array(jnp.array([-1.0, 0.0, 1.0, 2.0]), (x4,))
-        hi = array(jnp.array([0.0, 1.0, 2.0, 3.0]), (x4,))
+        lo = array([-1.0, 0.0, 1.0, 2.0], (x4,))
+        hi = array([0.0, 1.0, 2.0, 3.0], (x4,))
         r = np.asarray(axrandom.truncated_normal(key, (Axis(1000, "s"), x4), lo, hi).array)
         assert np.all(r >= np.array([-1.0, 0.0, 1.0, 2.0])) and np.all(r <= np.array([0.0, 1.0, 2.0, 3.0]))
 
     def test_bernoulli_degenerate_probabilities(self, key, x4):
-        p = array(jnp.array([0.0, 1.0, 0.0, 1.0]), (x4,))
+        p = array([0.0, 1.0, 0.0, 1.0], (x4,))
         r = np.asarray(axrandom.bernoulli(key, (Axis(100, "s"), x4), p).array)
         np.testing.assert_array_equal(r, np.broadcast_to([False, True, False, True], r.shape))
 
     def test_poisson_per_element_rates(self, key, x4):
-        lam = array(jnp.array([0.5, 5.0, 50.0, 200.0]), (x4,))
+        lam = array([0.5, 5.0, 50.0, 200.0], (x4,))
         r = np.asarray(axrandom.poisson(key, (SAMPLE, x4), lam).array, dtype=np.float64)
         for mean, got in zip([0.5, 5.0, 50.0, 200.0], r.mean(axis=0)):
             assert abs(got - mean) < 6 * math.sqrt(mean / N_STAT)
@@ -624,7 +624,7 @@ class TestOutSharding:
     def test_parametric_sampler_with_sharded_parameter_axis(self, key, mesh_1d):
         x = Axis(2 * mesh_1d.size, "x")
         with jax.set_mesh(mesh_1d):
-            rate = array(jnp.arange(1.0, x.size + 1.0), (x,))
+            rate = arange(x, start=1.0)
             got = axrandom.gamma(key, (x,), rate, out_sharding=P("x"))
         assert got.array.sharding.spec == P("x")
 
@@ -637,7 +637,7 @@ class TestOutSharding:
     def test_samplers_without_jax_support_do_not_accept_the_keyword(self, key, name, x4):
         with pytest.raises(TypeError, match="out_sharding"):
             if name in ("multinomial", "choice"):
-                a = array(jnp.ones(4) / 4, (x4,))
+                a = ones(x4) / 4
                 getattr(axrandom, name)(key, 5.0 if name == "multinomial" else a, a, out_sharding=None)
             else:
                 params = dict(PARAMETRIC_BY_NAME)[name]
@@ -656,13 +656,12 @@ def n3():
 
 @pytest.fixture
 def mean_vec(n3):
-    return array(jnp.array([1.0, -2.0, 0.5]), (n3,))
+    return array([1.0, -2.0, 0.5], (n3,))
 
 
 @pytest.fixture
 def spd_cov():
-    cov = jnp.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]])
-    return array(cov, (Axis(3, "a"), Axis(3, "b")))
+    return array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]], (Axis(3, "a"), Axis(3, "b")))
 
 
 class TestMultivariateNormal:
@@ -700,8 +699,9 @@ class TestMultivariateNormal:
     def test_batch_axes_are_aligned_by_name(self, key, n3, spd_cov):
         # Distinct means per `bb` entry, a vanishing covariance (samples ~ means), and an extra batch axis on cov.
         bb, c, s = Axis(4, "bb"), Axis(2, "c"), Axis(3, "s")
-        mean = array(10.0 * jnp.arange(4.0)[None, :] + jnp.arange(3.0)[:, None], (n3, bb))  # (n, bb), event not last
-        cov = array(1e-8 * jnp.broadcast_to(jnp.eye(3), (2, 3, 3)), (c, Axis(3, "a"), Axis(3, "b")))
+        mean = array([[0.0, 10.0, 20.0, 30.0], [1.0, 11.0, 21.0, 31.0], [2.0, 12.0, 22.0, 32.0]], (n3, bb))
+        a, b = Axis(3, "a"), Axis(3, "b")
+        cov = broadcast_to(identity((a, b)) * 1e-8, (c, a, b))
         got = axrandom.multivariate_normal(key, mean, cov, (s,), event_axis="n")
         assert set(got.axes) == {bb, c, s, n3} and got.axes[-1] == n3
         canonical = np.asarray(transpose(got, (bb, c, s, n3)).array)
@@ -710,8 +710,15 @@ class TestMultivariateNormal:
 
     def test_covariance_batch_axis_selects_the_right_matrix(self, key, n3):
         c = Axis(2, "c")
-        scales = array(jnp.array([1e-8, 1.0])[:, None, None] * jnp.eye(3), (c, Axis(3, "a"), Axis(3, "b")))
-        mean = array(jnp.zeros(3), (n3,))
+        a, b = Axis(3, "a"), Axis(3, "b")
+        scales = array(
+            [
+                [[1e-8, 0.0, 0.0], [0.0, 1e-8, 0.0], [0.0, 0.0, 1e-8]],
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            ],
+            (c, a, b),
+        )
+        mean = zeros(n3)
         got = axrandom.multivariate_normal(key, mean, scales, (Axis(2000, "s"),))
         by_c = np.asarray(transpose(got, (c, Axis(2000, "s"), n3)).array)
         assert by_c[0].std() < 1e-3
@@ -719,8 +726,8 @@ class TestMultivariateNormal:
 
     def test_cov_axes_are_selected_by_name_when_not_trailing(self, key, mean_vec):
         a, b, c = Axis(3, "a"), Axis(3, "b"), Axis(2, "c")
-        base = jnp.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]])
-        cov = array(jnp.broadcast_to(base[:, None, :], (3, 2, 3)), (a, c, b))
+        base = array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]], (a, b))
+        cov = broadcast_to(base, (a, c, b))
         got = axrandom.multivariate_normal(key, mean_vec, cov, cov_axes=("a", "b"))
         assert set(got.axes) == {c, Axis(3, "n")} and got.axes[-1] == Axis(3, "n")
 
@@ -729,7 +736,7 @@ class TestMultivariateNormal:
             axrandom.multivariate_normal(key, mean_vec, spd_cov, cov_axes="a")
 
     def test_event_sizes_must_agree(self, key, mean_vec):
-        cov = array(jnp.eye(4), (Axis(4, "a"), Axis(4, "b")))
+        cov = identity((Axis(4, "a"), Axis(4, "b")))
         with pytest.raises(ValueError, match="must match"):
             axrandom.multivariate_normal(key, mean_vec, cov)
 
@@ -741,7 +748,7 @@ class TestMultivariateNormal:
 class TestDirichlet:
     def test_samples_lie_on_the_simplex(self, key):
         k = Axis(4, "k")
-        got = axrandom.dirichlet(key, array(jnp.array([0.5, 1.0, 2.0, 4.0]), (k,)), (Axis(100, "s"),))
+        got = axrandom.dirichlet(key, array([0.5, 1.0, 2.0, 4.0], (k,)), (Axis(100, "s"),))
         assert got.axes == (Axis(100, "s"), k)
         x = np.asarray(got.array)
         assert np.all(x >= 0.0)
@@ -749,30 +756,30 @@ class TestDirichlet:
 
     def test_event_axis_is_moved_last(self, key):
         kk, bb = Axis(3, "kk"), Axis(5, "bb")
-        got = axrandom.dirichlet(key, array(jnp.ones((3, 5)), (kk, bb)), event_axis="kk")
+        got = axrandom.dirichlet(key, ones((kk, bb)), event_axis="kk")
         assert_named(got, (bb, kk))
 
     def test_shape_adds_batch_axes(self, key):
         kk, s = Axis(3, "kk"), Axis(2, "s")
-        assert_named(axrandom.dirichlet(key, array(jnp.ones(3), (kk,)), (s,)), (s, kk))
+        assert_named(axrandom.dirichlet(key, ones(kk), (s,)), (s, kk))
 
     def test_matches_jax_reference(self, key):
         kk = Axis(3, "kk")
-        alpha = jnp.array([1.0, 2.0, 3.0])
+        alpha = [1.0, 2.0, 3.0]
         got = axrandom.dirichlet(key, array(alpha, (kk,)))
-        np.testing.assert_array_equal(got.array, jax.random.dirichlet(key, alpha))
+        np.testing.assert_array_equal(got.array, jax.random.dirichlet(key, jnp.asarray(alpha)))
 
     def test_mean_is_alpha_over_alpha0(self, key):
         kk = Axis(3, "kk")
         alpha = np.array([1.0, 2.0, 3.0])
-        x = np.asarray(axrandom.dirichlet(key, array(jnp.asarray(alpha), (kk,)), (SAMPLE,)).array)
+        x = np.asarray(axrandom.dirichlet(key, array(alpha.tolist(), (kk,)), (SAMPLE,)).array)
         a0 = alpha.sum()
         var = alpha * (a0 - alpha) / (a0**2 * (a0 + 1.0))
         assert np.all(np.abs(x.mean(axis=0) - alpha / a0) < 6 * np.sqrt(var / N_STAT))
 
     def test_batch_concentrations_are_aligned_by_name(self, key):
         bb, kk, s = Axis(2, "bb"), Axis(3, "kk"), Axis(500, "s")
-        alpha = array(jnp.array([[100.0, 1.0, 1.0], [1.0, 1.0, 100.0]]), (bb, kk))
+        alpha = array([[100.0, 1.0, 1.0], [1.0, 1.0, 100.0]], (bb, kk))
         x = np.asarray(transpose(axrandom.dirichlet(key, alpha, (s,)), (bb, s, kk)).array)
         assert np.all(x[0].mean(axis=0).argmax() == 0) and np.all(x[1].mean(axis=0).argmax() == 2)
 
@@ -788,26 +795,26 @@ class TestCategorical:
 
     def test_category_axis_is_consumed(self, key, peaked, x4):
         idx, logits = peaked
-        got = axrandom.categorical(key, array(jnp.asarray(logits), (x4, Axis(5, "k"))), axis="k")
+        got = axrandom.categorical(key, array(logits, (x4, Axis(5, "k"))), axis="k")
         assert_named(got, (x4,))
         np.testing.assert_array_equal(got.array, idx)
 
     @pytest.mark.parametrize("axis", ["k", 0])
     def test_category_axis_need_not_be_last(self, key, peaked, x4, axis):
         idx, logits = peaked
-        got = axrandom.categorical(key, array(jnp.asarray(logits.T), (Axis(5, "k"), x4)), axis=axis)
+        got = axrandom.categorical(key, array(logits.T, (Axis(5, "k"), x4)), axis=axis)
         assert_named(got, (x4,))
         np.testing.assert_array_equal(got.array, idx)
 
     def test_default_axis_is_the_last_one(self, key, peaked, x4):
         idx, logits = peaked
-        got = axrandom.categorical(key, array(jnp.asarray(logits), (x4, Axis(5, "k"))))
+        got = axrandom.categorical(key, array(logits, (x4, Axis(5, "k"))))
         np.testing.assert_array_equal(got.array, idx)
 
     def test_shape_adds_batch_axes(self, key, peaked, x4):
         idx, logits = peaked
         s = Axis(2, "s")
-        got = axrandom.categorical(key, array(jnp.asarray(logits), (x4, Axis(5, "k"))), (s,), axis="k")
+        got = axrandom.categorical(key, array(logits, (x4, Axis(5, "k"))), (s,), axis="k")
         assert set(got.axes) == {x4, s}
         np.testing.assert_array_equal(transpose(got, (x4, s)).array, np.broadcast_to(idx[:, None], (4, 2)))
 
@@ -818,20 +825,20 @@ class TestCategorical:
 
     def test_frequencies_follow_the_softmax(self, key):
         p = np.array([0.1, 0.2, 0.7])
-        got = axrandom.categorical(key, array(jnp.log(jnp.asarray(p)), (Axis(3, "k"),)), (SAMPLE,))
+        got = axrandom.categorical(key, log(array(p, (Axis(3, "k"),))), (SAMPLE,))
         freq = np.bincount(np.asarray(got.array), minlength=3) / N_STAT
         assert np.all(np.abs(freq - p) < 6 * np.sqrt(p * (1 - p) / N_STAT))
 
     def test_out_of_range_category_axis_raises(self, key, x4):
         with pytest.raises(ValueError, match="could not be resolved"):
-            axrandom.categorical(key, array(jnp.zeros((4, 5)), (x4, Axis(5, "k"))), axis="nope")
+            axrandom.categorical(key, zeros((x4, Axis(5, "k"))), axis="nope")
 
 
 class TestMultinomial:
     def test_counts_sum_to_n_per_batch_entry(self, key):
         bb, k = Axis(3, "bb"), Axis(4, "k")
-        n = array(jnp.array([3.0, 5.0, 7.0]), (bb,))
-        p = array(jnp.full((3, 4), 0.25), (bb, k))
+        n = array([3.0, 5.0, 7.0], (bb,))
+        p = full((bb, k), 0.25)
         got = axrandom.multinomial(key, n, p)
         assert_named(got, (bb, k))
         x = np.asarray(got.array)
@@ -840,20 +847,20 @@ class TestMultinomial:
 
     def test_event_axis_is_moved_last(self, key):
         k, bb = Axis(3, "k"), Axis(2, "bb")
-        p = array(jnp.full((3, 2), 1 / 3), (k, bb))
+        p = full((k, bb), 1 / 3)
         got = axrandom.multinomial(key, 10.0, p, event_axis="k")
         assert_named(got, (bb, k))
         np.testing.assert_array_equal(np.asarray(got.array).sum(axis=-1), 10.0)
 
     def test_shape_adds_batch_axes(self, key):
         k, s = Axis(4, "k"), Axis(2, "s")
-        got = axrandom.multinomial(key, 5.0, array(jnp.full(4, 0.25), (k,)), (s,))
+        got = axrandom.multinomial(key, 5.0, full(k, 0.25), (s,))
         assert_named(got, (s, k))
 
     def test_mean_is_n_times_p(self, key):
         k = Axis(3, "k")
         p = np.array([0.2, 0.3, 0.5])
-        x = np.asarray(axrandom.multinomial(key, 100.0, array(jnp.asarray(p), (k,)), (Axis(5000, "s"),)).array)
+        x = np.asarray(axrandom.multinomial(key, 100.0, array(p.tolist(), (k,)), (Axis(5000, "s"),)).array)
         se = np.sqrt(100 * p * (1 - p) / 5000)
         assert np.all(np.abs(x.mean(axis=0) - 100 * p) < 6 * se)
 
@@ -897,7 +904,15 @@ class TestChoice:
     @pytest.fixture
     def table(self, x4):
         """Four distinct rows (axis ``x``) of five columns (axis ``k``)."""
-        return array(jnp.arange(20.0).reshape(4, 5), (x4, Axis(5, "k")))
+        return array(
+            [
+                [0.0, 1.0, 2.0, 3.0, 4.0],
+                [5.0, 6.0, 7.0, 8.0, 9.0],
+                [10.0, 11.0, 12.0, 13.0, 14.0],
+                [15.0, 16.0, 17.0, 18.0, 19.0],
+            ],
+            (x4, Axis(5, "k")),
+        )
 
     def test_selected_axis_is_replaced_in_place_by_shape(self, key, table, x4):
         s, k = Axis(2, "s"), Axis(5, "k")
@@ -928,7 +943,7 @@ class TestChoice:
             axrandom.choice(key, table, (Axis(9, "s"),), axis="x", replace=False)
 
     def test_probabilities_select_the_slice(self, key, table, x4):
-        p = array(jnp.array([0.0, 0.0, 1.0, 0.0]), (x4,))
+        p = array([0.0, 0.0, 1.0, 0.0], (x4,))
         got = axrandom.choice(key, table, (Axis(20, "s"),), axis="x", p=p)
         np.testing.assert_array_equal(got.array, np.broadcast_to(np.asarray(table.array)[2], (20, 5)))
 
@@ -946,7 +961,7 @@ class TestPermutation:
     def grid(self):
         """Every entry equals its own index along ``k`` so that a permutation along ``k`` can be read off."""
         k, bb = Axis(10, "k"), Axis(8, "bb")
-        return array(jnp.broadcast_to(jnp.arange(10)[None, :], (8, 10)), (bb, k)), bb, k
+        return broadcast_to(arange(k), (bb, k)), bb, k
 
     def test_axes_are_unchanged(self, key, grid):
         x, bb, k = grid
@@ -1178,12 +1193,12 @@ class TestEventSamplerShardingErrors:
         "name,make",
         [
             ("multivariate_normal", lambda key, **kw: axrandom.multivariate_normal(key, _mean(), _cov(), **kw)),
-            ("dirichlet", lambda key, **kw: axrandom.dirichlet(key, array(jnp.ones(3), (Axis(3, "n"),)), **kw)),
-            ("categorical", lambda key, **kw: axrandom.categorical(key, array(jnp.zeros(3), (Axis(3, "n"),)), **kw)),
+            ("dirichlet", lambda key, **kw: axrandom.dirichlet(key, ones(Axis(3, "n")), **kw)),
+            ("categorical", lambda key, **kw: axrandom.categorical(key, zeros(Axis(3, "n")), **kw)),
             ("ball", lambda key, **kw: axrandom.ball(key, (Axis(2, "s"), Axis(3, "d")), **kw)),
             (
                 "permutation",
-                lambda key, **kw: axrandom.permutation(key, array(jnp.arange(3.0), (Axis(3, "n"),)), **kw),
+                lambda key, **kw: axrandom.permutation(key, arange(Axis(3, "n")), **kw),
             ),
             ("orthogonal", lambda key, **kw: axrandom.orthogonal(key, (Axis(3, "a"), Axis(3, "b")), **kw)),
             ("orthogonal", lambda key, **kw: axrandom.unitary(key, (Axis(3, "a"), Axis(3, "b")), **kw)),
@@ -1204,11 +1219,11 @@ class TestEventSamplerShardingErrors:
 
 
 def _mean():
-    return array(jnp.zeros(3), (Axis(3, "n"),))
+    return zeros(Axis(3, "n"))
 
 
 def _cov():
-    return array(jnp.eye(3), (Axis(3, "a"), Axis(3, "b")))
+    return identity((Axis(3, "a"), Axis(3, "b")))
 
 
 # ----------------------------------------------------------------------------------------------------
@@ -1225,7 +1240,7 @@ class TestTransformations:
         np.testing.assert_array_equal(jitted.array, eager.array)
 
     def test_jit_with_named_array_parameters(self, key, x4):
-        lo = array(jnp.arange(4.0), (x4,))
+        lo = arange(x4)
         fn = jax.jit(lambda k, a: axrandom.uniform(k, (x4, Axis(3, "y")), None, a, a + 1.0))
         eager = axrandom.uniform(key, (x4, Axis(3, "y")), None, lo, array(lo.array + 1.0, (x4,)))
         np.testing.assert_array_equal(fn(key, lo).array, eager.array)
