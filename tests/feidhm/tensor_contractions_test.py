@@ -1,21 +1,20 @@
 import jax
 import jax.numpy as jnp
 import jax.test_util as jtu
-import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
-from ainmax._src.feidhm.tensor_contractions import (
+from ainmax import Axis, axis_sizes, sharding
+from ainmax.feidhm import (
+    array,
     dot,
     matmul,
+    ones,
     outer,
     trace,
     vecdot,
 )
-from ainmax._src.sharding.partition import PM
 from hypothesis import given, strategies as st
 from jax import P
+from util import assert_close as _assert_close, named
 
 
 def _rand(seed, shape, dtype=jnp.float32):
@@ -23,11 +22,7 @@ def _rand(seed, shape, dtype=jnp.float32):
 
 
 def _named_rand(seed, *axes):
-    return array(_rand(seed, tuple(ax.size for ax in axes)), axes)
-
-
-def _assert_close(got, want, tol=1e-5):
-    np.testing.assert_allclose(np.asarray(got), np.asarray(want), rtol=tol, atol=tol)
+    return named(_rand(seed, axis_sizes(axes)), *axes)
 
 
 class TestDot:
@@ -229,7 +224,7 @@ class TestDot:
         b_ax, i, j = Axis(n, "batch"), Axis(3, "i"), Axis(4, "j")
         a = _named_rand(0, b_ax, i, j)
         c = _named_rand(1, b_ax, j)
-        pm = PM({"batch": "x"})
+        pm = sharding.PM({"batch": "x"})
 
         with jax.set_mesh(mesh_1d):
             res = dot(a, c, ((("j",), ("j",)), (("batch",), ("batch",))), out_sharding=pm)
@@ -259,7 +254,7 @@ class TestDot:
 
         res = dot(a, b, ((("j",), ("j",)), ((), ())))
 
-        assert res.array.shape == (m, p)
+        assert res.shape == (m, p)
         _assert_close(res.array, a.array @ b.array, tol=1e-4)
 
 

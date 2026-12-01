@@ -5,9 +5,9 @@ import jax.numpy as jnp
 import jax.test_util as jtu
 import numpy as np
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm import ufuncs
+from ainmax import Axis, axis_names, feidhm as ufuncs
+from ainmax.feidhm import array
+from util import make_named as _make_named, tol_for as _tol_for
 
 
 jax.config.update("jax_enable_x64", True)
@@ -17,11 +17,9 @@ INT_DTYPES = (jnp.int32, jnp.int64)
 BOOL_DTYPES = (jnp.bool_,)
 DEFAULT_TOL = {jnp.float32: 1e-5, jnp.float64: 1e-12}
 
+
 # Fixed axis shape shared by every table-driven test, so a failure always reports
 # against the same, easy-to-reason-about geometry: a 3x4 array over axes "batch","x".
-AXIS_SHAPE = (("batch", 3), ("x", 4))
-
-
 @dataclass(frozen=True)
 class UfuncRecord:
     """One row of the op table: everything needed to test a single ufunc generically."""
@@ -91,27 +89,6 @@ BINARY_RECORDS = [
 ALL_DTYPES = FLOAT_DTYPES + INT_DTYPES + BOOL_DTYPES
 
 
-def _sample(key: jax.Array, shape: tuple[int, ...], dtype, domain: tuple[float, float]):
-    """Random values of `dtype` within `domain`."""
-    if jnp.issubdtype(dtype, jnp.integer):
-        lo, hi = int(domain[0]), int(domain[1])
-        return jax.random.randint(key, shape, lo, hi + 1, dtype=dtype)
-    if dtype == jnp.bool_:
-        return jax.random.bernoulli(key, 0.5, shape)
-    lo, hi = domain
-    return jax.random.uniform(key, shape, dtype=dtype, minval=lo, maxval=hi)
-
-
-def _make_named(key: jax.Array, dtype, domain: tuple[float, float]) -> NamedArrayImpl:
-    axes = tuple(Axis(size, name) for name, size in AXIS_SHAPE)
-    shape = tuple(size for _, size in AXIS_SHAPE)
-    return NamedArrayImpl(_sample(key, shape, dtype, domain), axes)
-
-
-def _tol_for(record: UfuncRecord, dtype) -> float:
-    return record.tol.get(dtype, 1e-6)
-
-
 @pytest.mark.parametrize("dtype", ALL_DTYPES, ids=str)
 @pytest.mark.parametrize("record", UNARY_RECORDS, ids=lambda r: r.name)
 def test_unary_matches_reference(record: UfuncRecord, dtype) -> None:
@@ -158,7 +135,7 @@ def test_unary_grad(record: UfuncRecord) -> None:
     x = _make_named(jax.random.key(1), jnp.float64, record.domain)
 
     def f(arr):
-        return lynqx_fn(NamedArrayImpl(arr, x.axes)).array.sum()
+        return lynqx_fn(array(arr, x.axes)).array.sum()
 
     jtu.check_grads(f, (x.array,), order=1, modes=["rev"])
 
@@ -173,7 +150,7 @@ def test_binary_grad(record: UfuncRecord) -> None:
     y = _make_named(k2, jnp.float64, record.domain)
 
     def f(a, b):
-        return lynqx_fn(NamedArrayImpl(a, x.axes), NamedArrayImpl(b, y.axes)).array.sum()
+        return lynqx_fn(array(a, x.axes), array(b, y.axes)).array.sum()
 
     jtu.check_grads(f, (x.array, y.array), order=1, modes=["rev"])
 
@@ -182,21 +159,21 @@ def test_binary_broadcasts_over_missing_axis() -> None:
     """A binary op between a 2-axis and a 1-axis NamedArray should broadcast the
     missing axis by name, the same way NumPy broadcasts a missing trailing dim."""
     batch, x_axis = Axis(3, "batch"), Axis(4, "x")
-    lhs = NamedArrayImpl(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
-    rhs = NamedArrayImpl(jnp.arange(3.0), (batch,))
+    lhs = array(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
+    rhs = array(jnp.arange(3.0), (batch,))
 
     got = ufuncs.add(lhs, rhs)
     want = lhs.array + rhs.array[:, None]
 
     np.testing.assert_allclose(got.array, want)
-    assert [a.name for a in got.axes] == ["batch", "x"]
+    assert axis_names(got.axes) == ("batch", "x")
 
 
 def test_binary_broadcasts_size_one_axis() -> None:
     """Size-1 axes broadcast against any size, matching NumPy's size-1 broadcast rule."""
     batch, x_axis = Axis(3, "batch"), Axis(4, "x")
-    lhs = NamedArrayImpl(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
-    rhs = NamedArrayImpl(jnp.ones((1,)), (Axis(1, "x"),))
+    lhs = array(jnp.arange(12.0).reshape(3, 4), (batch, x_axis))
+    rhs = array(jnp.ones((1,)), (Axis(1, "x"),))
 
     got = ufuncs.multiply(lhs, rhs)
     np.testing.assert_allclose(got.array, lhs.array)
@@ -206,8 +183,8 @@ def test_binary_broadcasts_size_one_axis() -> None:
 def test_binary_incompatible_named_axes_raise() -> None:
     """Two differently-sized axes sharing a name must fail loudly, not silently
     broadcast the wrong data together."""
-    lhs = NamedArrayImpl(jnp.ones((3,)), (Axis(3, "x"),))
-    rhs = NamedArrayImpl(jnp.ones((4,)), (Axis(4, "x"),))
+    lhs = array(jnp.ones((3,)), (Axis(3, "x"),))
+    rhs = array(jnp.ones((4,)), (Axis(4, "x"),))
 
     with pytest.raises(ValueError):
         ufuncs.add(lhs, rhs)
@@ -217,10 +194,10 @@ def test_binary_incompatible_named_axes_raise() -> None:
 def test_multi_output_ops_preserve_axes(op_name: str) -> None:
     """Tuple-returning ops (frexp/modf/divmod) must propagate axes to *both* outputs."""
     axes = (Axis(3, "batch"), Axis(4, "x"))
-    x = NamedArrayImpl(jax.random.uniform(jax.random.key(2), (3, 4), minval=1.0, maxval=8.0), axes)
+    x = array(jax.random.uniform(jax.random.key(2), (3, 4), minval=1.0, maxval=8.0), axes)
 
     if op_name == "divmod":
-        y = NamedArrayImpl(jnp.full((3, 4), 2.0), axes)
+        y = array(jnp.full((3, 4), 2.0), axes)
         out0, out1 = ufuncs.divmod(x, y)
         want0, want1 = jnp.divmod(x.array, y.array)
     else:

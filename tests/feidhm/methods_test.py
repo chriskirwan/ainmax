@@ -2,11 +2,10 @@ import operator
 
 import jax.numpy as jnp
 import pytest
-from ainmax._src.feidhm import ufuncs
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
+from ainmax import feidhm as ufuncs
 from ainmax._src.feidhm.indexing import NamedIndexUpdateHelper
 from ainmax._src.feidhm.methods import _set_namedarray_attributes, register_namedarray_methods
+from ainmax.feidhm import array, ones
 
 
 register_namedarray_methods()

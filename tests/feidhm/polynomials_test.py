@@ -2,32 +2,27 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
-from ainmax._src.feidhm.polynomials import (
+from ainmax import Axis
+from ainmax._src.feidhm.polynomials import PolyDiv, PolyfitCov, PolyfitFull
+from ainmax.feidhm import (
+    array,
+    ones,
     poly,
     polyadd,
     polyder,
-    PolyDiv,
     polydiv,
     polyfit,
-    PolyfitCov,
-    PolyfitFull,
     polyint,
     polymul,
     polysub,
     polyval,
     roots,
 )
+from util import named_vector as na
 
 
 A = jnp.array([1.0, -2.0, 3.0, 4.0])
 B = jnp.array([2.0, 5.0])
-
-
-def na(a, axis="c"):
-    return array(a, Axis(a.shape[0], axis))
 
 
 class TestCoefficientArithmetic:
@@ -35,7 +30,7 @@ class TestCoefficientArithmetic:
     def test_matches_jnp(self, fn, jfn):
         got = fn(na(A), na(B))
         np.testing.assert_allclose(got.array, jfn(A, B))
-        assert got.axes == (Axis(got.array.shape[0]),)
+        assert got.axes == (Axis(got.shape[0]),)
 
     def test_axis_naming_and_raw_input_rank_check(self):
         assert polyadd(na(A), na(B), "out").axes[0].name == "out"
@@ -59,7 +54,7 @@ class TestCalculus:
     def test_der_int_roundtrip(self):
         d = polyder(polyint(na(A), 2), 2)
         np.testing.assert_allclose(d.array, A)
-        assert polyint(na(A), 2, k=na(jnp.array([1.0, 2.0]), "k")).array.shape == (6,)
+        assert polyint(na(A), 2, k=na(jnp.array([1.0, 2.0]), "k")).shape == (6,)
 
     def test_polyder_too_high(self):
         with pytest.raises(ValueError, match="smaller"):
