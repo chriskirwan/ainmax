@@ -2,13 +2,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
-from ainmax._src.feidhm.operations import (
+from ainmax import Axis, axis_sizes
+from ainmax.feidhm import (
     allclose,
     angle,
     around,
+    array,
     array_equal,
     array_equiv,
     astype,
@@ -30,6 +29,7 @@ from ainmax._src.feidhm.operations import (
     iscomplex,
     iscomplexobj,
     nonzero,
+    ones,
     pad,
     ravel,
     rename,
@@ -52,6 +52,7 @@ from strategies import (
     named_array_and_axis_pair,
     named_arrays,
 )
+from util import assert_named
 
 
 @pytest.fixture
@@ -68,7 +69,7 @@ class TestBroadcastTo:
         res = broadcast_to(a, target_shape)
 
         assert res.axes == target_shape
-        assert res.array.shape == (4, 8)
+        assert res.shape == (4, 8)
         assert jnp.array_equal(res.array, jnp.ones((4, 8)))
 
     def test_broadcast_adds_new_leading_or_trailing_axes(self):
@@ -78,14 +79,14 @@ class TestBroadcastTo:
         res = broadcast_to(a, target_shape)
 
         assert res.axes == target_shape
-        assert res.array.shape == (4, 8, 16)
+        assert res.shape == (4, 8, 16)
 
     def test_broadcast_dict_shape_specifier(self):
         a = ones((Axis(1, "x"), Axis(8, "y")))
         res = broadcast_to(a, {"x": 4, "y": 8, "z": 16})
 
         assert res.axes == (Axis(4, "x"), Axis(8, "y"), Axis(16, "z"))
-        assert res.array.shape == (4, 8, 16)
+        assert res.shape == (4, 8, 16)
 
     def test_broadcast_dropping_existing_axis_raises(self, named_3d):
         # Target shape missing 'z'
@@ -116,7 +117,7 @@ class TestBroadcastTo:
         res = broadcast_to(a, target_shape)
 
         assert res.axes == target_shape
-        assert res.array.shape == (4, 1, 16)
+        assert res.shape == (4, 1, 16)
 
         # Not just shape: confirm z's data actually landed on the z axis
         # (position 2) and not on w (position 1) as the bug would have it.
@@ -144,7 +145,7 @@ class TestBroadcastTo:
         res = broadcast_to(a, target_shape)
 
         assert res.axes == target_shape
-        assert res.array.shape == (2, 3)
+        assert res.shape == (2, 3)
 
     def test_broadcast_anonymous_cannot_match_named_target(self):
         a = ones((Axis(4), Axis(3, "x")))
@@ -174,8 +175,8 @@ class TestBroadcastArrays:
         expected_axes = (x4, y8)
         assert res_a.axes == expected_axes
         assert res_b.axes == expected_axes
-        assert res_a.array.shape == (4, 8)
-        assert res_b.array.shape == (4, 8)
+        assert res_a.shape == (4, 8)
+        assert res_b.shape == (4, 8)
 
     def test_broadcasts_three_arrays_with_mixed_and_unit_axes(self):
         ax_x1 = Axis(1, "x")
@@ -194,9 +195,9 @@ class TestBroadcastArrays:
         assert res_b.axes == expected_axes
         assert res_c.axes == expected_axes
 
-        assert res_a.array.shape == (4, 8, 16)
-        assert res_b.array.shape == (4, 8, 16)
-        assert res_c.array.shape == (4, 8, 16)
+        assert res_a.shape == (4, 8, 16)
+        assert res_b.shape == (4, 8, 16)
+        assert res_c.shape == (4, 8, 16)
 
     def test_broadcasts_values_correctly(self):
         a = array(jnp.array([1.0, 2.0, 3.0]), (Axis(3, "x"),))
@@ -240,13 +241,13 @@ class TestBroadcastArrays:
 
     @given(disjoint_named_axis_tuples(min_size=1, max_size=3))
     def test_broadcast_arrays_idempotent_shapes(self, axes):
-        shape = tuple(ax.size for ax in axes)
+        shape = axis_sizes(axes)
         arr = jnp.ones(shape)
         named_arr = array(arr, axes)
 
         (res,) = broadcast_arrays(named_arr)
         assert res.axes == named_arr.axes
-        assert res.array.shape == named_arr.array.shape
+        assert res.shape == named_arr.shape
 
     def test_broadcast_arrays_preserves_left_hand_axis_order(self):
         a = ones((Axis(4, "x"), Axis(8, "y"), Axis(3, "i")))
@@ -264,34 +265,34 @@ class TestTranspose:
         res = transpose(named_3d)
 
         assert res.axes == (z16, y8, x4)
-        assert res.array.shape == (16, 8, 4)
+        assert res.shape == (16, 8, 4)
         assert jnp.array_equal(res.array, jnp.transpose(named_3d.array))
 
     def test_transpose_with_explicit_string_names(self, named_3d, x4, y8, z16):
         res = transpose(named_3d, ("z", "x", "y"))
 
         assert res.axes == (z16, x4, y8)
-        assert res.array.shape == (16, 4, 8)
+        assert res.shape == (16, 4, 8)
         assert jnp.array_equal(res.array, jnp.transpose(named_3d.array, (2, 0, 1)))
 
     def test_transpose_with_integer_indices(self, named_3d, x4, y8, z16):
         res = transpose(named_3d, (2, 0, 1))
 
         assert res.axes == (z16, x4, y8)
-        assert res.array.shape == (16, 4, 8)
+        assert res.shape == (16, 4, 8)
         assert jnp.array_equal(res.array, jnp.transpose(named_3d.array, (2, 0, 1)))
 
     def test_transpose_with_negative_integer_indices(self, named_3d, x4, y8, z16):
         res = transpose(named_3d, (-1, 0, -2))
 
         assert res.axes == (z16, x4, y8)
-        assert res.array.shape == (16, 4, 8)
+        assert res.shape == (16, 4, 8)
 
     def test_transpose_with_mixed_selectors(self, named_with_anon):
         res = transpose(named_with_anon, ("channel", 1, "batch"))
 
         assert res.axes == (Axis(4, "channel"), Axis(3), Axis(2, "batch"))
-        assert res.array.shape == (4, 3, 2)
+        assert res.shape == (4, 3, 2)
         assert jnp.array_equal(res.array, jnp.transpose(named_with_anon.array, (2, 1, 0)))
 
     def test_transpose_identity_permutation(self, named_3d):
@@ -311,14 +312,6 @@ class TestTranspose:
     def test_wrong_number_of_axes_raises_value_error(self, named_3d):
         with pytest.raises(ValueError):
             transpose(named_3d, ("x", "y"))
-
-
-def assert_named(res, axes, expected=None):
-    """Check the axes of ``res`` and (optionally) the exact values of its underlying array."""
-    assert res.axes == tuple(axes)
-    assert res.array.shape == tuple(ax.size for ax in axes)
-    if expected is not None:
-        np.testing.assert_array_equal(res.array, expected)
 
 
 @pytest.fixture
@@ -414,7 +407,7 @@ class TestBroadcastArraysAndShape:
         (ra, rs), shape = broadcast_arrays_and_shape(a, 1.0)
         assert shape == a.axes
         np.testing.assert_array_equal(ra.array, a.array)
-        np.testing.assert_array_equal(rs.array, jnp.ones(a.array.shape))
+        np.testing.assert_array_equal(rs.array, jnp.ones(a.shape))
 
 
 # shape/axis-wise operations
@@ -461,7 +454,7 @@ class TestReshape:
 
     @given(named_arrays(min_dims=1, max_dims=3))
     def test_roundtrip_through_flat(self, a):
-        flat = reshape(a, {"flat": a.array.size})
+        flat = reshape(a, {"flat": a.size})
         back = reshape(flat, a.axes)
         assert back.axes == a.axes
         np.testing.assert_array_equal(back.array, a.array)
@@ -632,7 +625,7 @@ class TestRavel:
     @given(named_arrays(min_dims=1, max_dims=3))
     def test_matches_jnp_ravel(self, a):
         res = ravel(a, "f")
-        assert res.axes == (Axis(a.array.size, "f"),)
+        assert res.axes == (Axis(a.size, "f"),)
         np.testing.assert_array_equal(res.array, jnp.ravel(a.array))
 
 
@@ -667,7 +660,7 @@ class TestStack:
         np.testing.assert_array_equal(res.array, jnp.stack([a.array, b.array]))
 
     def test_dtype(self, mat):
-        assert stack([mat, mat], "s", dtype=jnp.int32).array.dtype == jnp.int32
+        assert stack([mat, mat], "s", dtype=jnp.int32).dtype == jnp.int32
 
     def test_scalars(self):
         res = stack([array(jnp.array(1.0), ()), array(jnp.array(2.0), ())], "s")
@@ -821,7 +814,7 @@ class TestConcatenate:
         assert concatenate([mat] * 4, "x").axes[0] == Axis(12, "x")
 
     def test_dtype(self, mat):
-        assert concatenate([mat, mat], "x", dtype=jnp.int32).array.dtype == jnp.int32
+        assert concatenate([mat, mat], "x", dtype=jnp.int32).dtype == jnp.int32
 
     def test_concat_is_an_alias(self, mat):
         a = concatenate([mat, mat], "y")
@@ -911,14 +904,14 @@ class TestAstype:
     def test_changes_dtype_and_keeps_axes(self, mat):
         res = astype(mat, jnp.int32)
         assert res.axes == mat.axes
-        assert res.array.dtype == jnp.int32
+        assert res.dtype == jnp.int32
         np.testing.assert_array_equal(res.array, mat.array.astype(jnp.int32))
 
     def test_to_complex(self, mat):
-        assert astype(mat, jnp.complex64).array.dtype == jnp.complex64
+        assert astype(mat, jnp.complex64).dtype == jnp.complex64
 
     def test_same_dtype_is_value_preserving(self, mat):
-        res = astype(mat, mat.array.dtype, copy=True)
+        res = astype(mat, mat.dtype, copy=True)
         np.testing.assert_array_equal(res.array, mat.array)
 
     @given(named_arrays(min_dims=0, max_dims=3))
@@ -1252,7 +1245,7 @@ class TestWhere:
         assert len(idx) == a.ndim
         picked = tuple(i.array for i in idx)
         assert bool(mask[picked].all())
-        assert idx[0].array.shape == (int(mask.sum()),)
+        assert idx[0].shape == (int(mask.sum()),)
 
 
 class TestNonzero:
@@ -1356,7 +1349,7 @@ class TestNonzero:
         assert len(idx) == a.ndim
         picked = tuple(i.array for i in idx)
         assert bool(mask[picked].all())
-        assert idx[0].array.shape == (int(mask.sum()),)
+        assert idx[0].shape == (int(mask.sum()),)
 
     @given(named_arrays(min_dims=1, max_dims=3), st.integers(min_value=1, max_value=20))
     def test_matches_jnp_for_any_size(self, a, size):
