@@ -2,8 +2,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis
 from ainmax._src.feidhm.fft import (
     fft,
     fft2,
@@ -24,6 +23,7 @@ from ainmax._src.feidhm.fft import (
     rfftfreq,
     rfftn,
 )
+from ainmax.feidhm import array
 from hypothesis import given, strategies as st
 from strategies import named_array_and_axis, named_arrays
 
@@ -69,7 +69,7 @@ class TestOneDimensional:
         res = fn(x, axis=axis)
         want = jfn(x.array, axis=idx)
 
-        assert res.array.shape == want.shape
+        assert res.shape == want.shape
         assert res.axes == tuple(Axis(size, ax.name) for size, ax in zip(want.shape, x.axes))
         _close(res.array, want)
 
@@ -94,6 +94,10 @@ class TestOneDimensional:
         x = array(jnp.arange(8.0), (Axis(8),))
         assert rfft(x).axes == (Axis(5),)
         assert fft(x, n=4, axis=0).axes == (Axis(4),)
+
+    def test_scalar_input_has_no_axis_to_transform(self):
+        with pytest.raises(ValueError, match="Axes could not be resolved"):
+            fft(1.0)
 
     @pytest.mark.parametrize("fn", [fft, ifft, rfft, irfft, hfft, ihfft])
     def test_round_trip_names(self, fn, real, cplx):
@@ -283,8 +287,8 @@ class TestFrequencies:
     def test_spacing_may_be_a_scalar_named_array_and_dtype_is_forwarded(self):
         d = array(jnp.array(0.5), ())
         _close(fftfreq(Axis(8, "t"), d).array, jnp.fft.fftfreq(8, 0.5))
-        assert fftfreq(Axis(8, "t"), dtype=jnp.float16).array.dtype == jnp.float16
-        assert rfftfreq(Axis(8, "t"), dtype=jnp.float16).array.dtype == jnp.float16
+        assert fftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
+        assert rfftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
 
     def test_out_axis_and_non_scalar_spacing(self):
         assert fftfreq(Axis(4, "t"), out_axis="k").axes == (Axis(4, "k"),)

@@ -1,8 +1,8 @@
 import jax.numpy as jnp
 import pytest
 from ainmax import Axis
+from ainmax._src.feidhm.integrate import trapezoid
 from ainmax.feidhm import array
-from ainmax.feidhm.integrate import trapezoid
 
 
 class TestTrapezoid:

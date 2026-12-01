@@ -3,21 +3,22 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from ainmax import Axis
-from ainmax._src.feidhm.polynomials import PolyDiv, PolyfitCov, PolyfitFull
-from ainmax.feidhm import (
-    array,
-    ones,
+from ainmax._src.feidhm.polynomials import (
     poly,
     polyadd,
     polyder,
+    PolyDiv,
     polydiv,
     polyfit,
+    PolyfitCov,
+    PolyfitFull,
     polyint,
     polymul,
     polysub,
     polyval,
     roots,
 )
+from ainmax.feidhm import array, ones
 from util import named_vector as na
 
 

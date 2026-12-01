@@ -3,9 +3,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from ainmax import Axis, axis_sizes, sharding
-from ainmax.feidhm import (
+from ainmax._src.feidhm.constructors import array
+from ainmax._src.feidhm.creation import (
     arange,
-    array,
     delta,
     empty,
     empty_like,
