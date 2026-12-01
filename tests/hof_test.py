@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from ainmax import Axis, feidhm as axf
-from ainmaxf._src.hof import checkpointed_scan, fold, scan, vmap
+from ainmax._src.hof import checkpointed_scan, fold, scan, vmap
 from util import assert_close as _assert_close
 
 
@@ -268,7 +268,7 @@ class TestCheckpointedScan:
         fn = lambda carry, x: (carry + x, carry - x)
 
         got = checkpointed_scan(fn, jnp.array(1.0), xs, block_size=block_size, reverse=reverse)
-        want = jax.laxf.scan(fn, jnp.array(1.0), xs, reverse=reverse)
+        want = jax.lax.scan(fn, jnp.array(1.0), xs, reverse=reverse)
 
         _assert_close(got[0], want[0])
         _assert_close(got[1], want[1])
@@ -278,7 +278,7 @@ class TestCheckpointedScan:
         fn = lambda carry, x: (carry + x["left"] + x["right"], x["left"] * x["right"])
 
         got = checkpointed_scan(fn, jnp.array(0.0), xs, block_size=3)
-        want = jax.laxf.scan(fn, jnp.array(0.0), xs)
+        want = jax.lax.scan(fn, jnp.array(0.0), xs)
         _assert_close(got[0], want[0])
         _assert_close(got[1], want[1])
 
