@@ -2,8 +2,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis
 from ainmax._src.feidhm.fft import (
     fft,
     fft2,
@@ -24,6 +23,7 @@ from ainmax._src.feidhm.fft import (
     rfftfreq,
     rfftn,
 )
+from ainmax.feidhm import arange, array, cos, ones, reshape, sin
 from hypothesis import given, strategies as st
 from strategies import named_array_and_axis, named_arrays
 
@@ -33,13 +33,13 @@ BATCH, TIME, SPACE = Axis(3, "batch"), Axis(8, "time"), Axis(6, "space")
 
 @pytest.fixture
 def real():
-    data = jnp.sin(jnp.arange(3 * 8 * 6, dtype=jnp.float32)).reshape(3, 8, 6)
-    return array(data, (BATCH, TIME, SPACE))
+    data = sin(arange(Axis(3 * 8 * 6), dtype=jnp.float32))
+    return reshape(data, (BATCH, TIME, SPACE))
 
 
 @pytest.fixture
 def cplx(real):
-    return array(real.array * (1 + 0.5j) + jnp.cos(real.array), real.axes)
+    return real * (1 + 0.5j) + cos(real)
 
 
 def _close(got, want, tol=1e-5):
@@ -69,7 +69,7 @@ class TestOneDimensional:
         res = fn(x, axis=axis)
         want = jfn(x.array, axis=idx)
 
-        assert res.array.shape == want.shape
+        assert res.shape == want.shape
         assert res.axes == tuple(Axis(size, ax.name) for size, ax in zip(want.shape, x.axes))
         _close(res.array, want)
 
@@ -91,9 +91,13 @@ class TestOneDimensional:
         assert ihfft(real, axis="space").axes[2] == Axis(4, "space")
 
     def test_anonymous_axes_stay_anonymous(self):
-        x = array(jnp.arange(8.0), (Axis(8),))
+        x = arange(Axis(8), dtype=jnp.float32)
         assert rfft(x).axes == (Axis(5),)
         assert fft(x, n=4, axis=0).axes == (Axis(4),)
+
+    def test_scalar_input_has_no_axis_to_transform(self):
+        with pytest.raises(ValueError, match="Axes could not be resolved"):
+            fft(1.0)
 
     @pytest.mark.parametrize("fn", [fft, ifft, rfft, irfft, hfft, ihfft])
     def test_round_trip_names(self, fn, real, cplx):
@@ -281,10 +285,10 @@ class TestFrequencies:
         assert freqs.axes[0] == spectrum.axes[1]
 
     def test_spacing_may_be_a_scalar_named_array_and_dtype_is_forwarded(self):
-        d = array(jnp.array(0.5), ())
+        d = array(0.5, ())
         _close(fftfreq(Axis(8, "t"), d).array, jnp.fft.fftfreq(8, 0.5))
-        assert fftfreq(Axis(8, "t"), dtype=jnp.float16).array.dtype == jnp.float16
-        assert rfftfreq(Axis(8, "t"), dtype=jnp.float16).array.dtype == jnp.float16
+        assert fftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
+        assert rfftfreq(Axis(8, "t"), dtype=jnp.float16).dtype == jnp.float16
 
     def test_out_axis_and_non_scalar_spacing(self):
         assert fftfreq(Axis(4, "t"), out_axis="k").axes == (Axis(4, "k"),)
@@ -292,7 +296,7 @@ class TestFrequencies:
         with pytest.raises(ValueError, match="out_axis"):
             rfftfreq(Axis(4, "t"), out_axis=Axis(4, "k"))
         with pytest.raises(TypeError):
-            fftfreq(Axis(4, "t"), array(jnp.ones(2), (Axis(2, "d"),)))
+            fftfreq(Axis(4, "t"), ones(Axis(2, "d")))
 
     def test_anonymous_axis(self):
         assert fftfreq(Axis(5)).axes == (Axis(5),)

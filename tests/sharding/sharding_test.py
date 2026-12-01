@@ -22,35 +22,22 @@ code:
   an otherwise Explicit-sharded jit.
 """
 
-from typing import Any
 from unittest.mock import MagicMock
 
 import jax
 import jax.numpy as jnp
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import AxisShape
-from ainmax._src.axis_util import axis_shape_to_tuple, axis_sizes
-from ainmax._src.sharding import (
+from ainmax import Axis
+from ainmax._src.sharding import resolve_sharding
+from ainmax.feidhm import arange, zeros
+from ainmax.sharding import (
     auto_mesh_axes,
     device_put,
     PM,
     reshard,
-    resolve_sharding,
     with_sharding_constraint,
 )
 from jax import NamedSharding, P
-
-
-def named(a: Any, shape: AxisShape):
-    shape = axis_shape_to_tuple(shape)
-    return NamedArrayImpl(a, shape)
-
-
-def zeros(shape: AxisShape):
-    shape = axis_shape_to_tuple(shape)
-    positional = axis_sizes(shape)
-    return NamedArrayImpl(jnp.zeros(positional), shape)
 
 
 def _dummy_contract(a, b):
@@ -371,7 +358,7 @@ class TestJitComposability:
 
 class TestNamedArrayShardingRoundTrip:
     def test_reshard_then_device_put_is_idempotent_on_axes(self, mesh_1d):
-        x = named(jnp.arange(8.0), {"batch": 8})
+        x = arange(Axis(8, "batch"))
         pm = PM({"batch": "x"})
         with jax.set_mesh(mesh_1d):
             once = reshard(x, pm)
@@ -379,6 +366,6 @@ class TestNamedArrayShardingRoundTrip:
         assert once.axes == twice.axes == x.axes
 
     def test_zeros_and_named_produce_same_axes_for_same_shape(self):
-        a = zeros({"batch": 8, "feature": 4})
-        b = named(jnp.zeros((8, 4)), {"batch": 8, "feature": 4})
+        a = zeros((Axis(8, "batch"), Axis(4, "feature")))
+        b = zeros((Axis(8, "batch"), Axis(4, "feature")))
         assert a.axes == b.axes

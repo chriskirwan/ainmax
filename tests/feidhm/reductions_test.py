@@ -3,11 +3,8 @@ from dataclasses import dataclass
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm import reductions
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
+from ainmax import Axis, axis_names, axis_sizes, feidhm as reductions, make_axes
+from ainmax.feidhm import arange, array, iota, ones
 
 
 # Fixed axis shape shared by every table-driven test below, so a failure
@@ -16,28 +13,23 @@ from ainmax._src.feidhm.creation import ones
 AXIS_SHAPE = (("batch", 3), ("x", 4), ("y", 5))
 
 
-def _shape():
-    return tuple(size for _, size in AXIS_SHAPE)
-
-
 def _axes():
-    return tuple(Axis(size, name) for name, size in AXIS_SHAPE)
+    return make_axes(tuple(size for _, size in AXIS_SHAPE), tuple(name for name, _ in AXIS_SHAPE))
 
 
-def _make_named(*, bool_input: bool = False) -> NamedArrayImpl:
-    shape = _shape()
-    if bool_input:
-        data = (jnp.arange(int(np.prod(shape))).reshape(shape) % 3) == 0
-    else:
-        data = jnp.arange(1, int(np.prod(shape)) + 1, dtype=jnp.float32).reshape(shape)
-    return NamedArrayImpl(data, _axes())
+def _make_named(*, bool_input: bool = False):
+    axes = _axes()
+    data = (
+        iota(axes, axis="batch", dtype=jnp.float32) * 20
+        + iota(axes, axis="x", dtype=jnp.float32) * 5
+        + iota(axes, axis="y", dtype=jnp.float32)
+        + 1
+    )
+    return data % 3 == 0 if bool_input else data
 
 
-def _make_named_with_nan() -> NamedArrayImpl:
-    shape = _shape()
-    data = jnp.arange(1, int(np.prod(shape)) + 1, dtype=jnp.float32).reshape(shape)
-    data = data.at[0, 0, 0].set(jnp.nan)
-    return NamedArrayImpl(data, _axes())
+def _make_named_with_nan():
+    return _make_named().at[0, 0, 0].set(jnp.nan)
 
 
 @dataclass(frozen=True)
@@ -124,11 +116,11 @@ class TestReductionsMatchReference:
 
         if isinstance(got, tuple):
             for g in got:
-                assert [ax.name for ax in g.axes] == ["batch", "y"]
+                assert axis_names(g.axes) == ("batch", "y")
             for g, w in zip(got, want):
                 np.testing.assert_allclose(g.array, w)
         else:
-            assert [ax.name for ax in got.axes] == ["batch", "y"]
+            assert axis_names(got.axes) == ("batch", "y")
             np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize("record", [r for r in REDUCTION_RECORDS if r.supports_multi_axis], ids=lambda r: r.name)
@@ -142,11 +134,11 @@ class TestReductionsMatchReference:
 
         if isinstance(got, tuple):
             for g in got:
-                assert [ax.name for ax in g.axes] == ["x"]
+                assert axis_names(g.axes) == ("x",)
             for g, w in zip(got, want):
                 np.testing.assert_allclose(g.array, w)
         else:
-            assert [ax.name for ax in got.axes] == ["x"]
+            assert axis_names(got.axes) == ("x",)
             np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize("record", [r for r in ALL_RECORDS], ids=lambda r: r.name)
@@ -158,11 +150,11 @@ class TestReductionsMatchReference:
 
         if isinstance(got, tuple):
             for g in got:
-                assert [ax.name for ax in g.axes] == ["batch", "x", "y"]
-                assert [ax.size for ax in g.axes] == [3, 1, 5]
+                assert axis_names(g.axes) == ("batch", "x", "y")
+                assert axis_sizes(g.axes) == (3, 1, 5)
         else:
-            assert [ax.name for ax in got.axes] == ["batch", "x", "y"]
-            assert [ax.size for ax in got.axes] == [3, 1, 5]
+            assert axis_names(got.axes) == ("batch", "x", "y")
+            assert axis_sizes(got.axes) == (3, 1, 5)
 
     @pytest.mark.parametrize("record", ALL_RECORDS, ids=lambda r: r.name)
     def test_keepdims_with_full_reduction(self, record):
@@ -173,11 +165,11 @@ class TestReductionsMatchReference:
 
         if isinstance(got, tuple):
             for g in got:
-                assert [ax.size for ax in g.axes] == [1, 1, 1]
-                assert [ax.name for ax in got[0].axes] == ["batch", "x", "y"]
+                assert axis_sizes(g.axes) == (1, 1, 1)
+                assert axis_names(got[0].axes) == ("batch", "x", "y")
         else:
-            assert [ax.size for ax in got.axes] == [1, 1, 1]
-            assert [ax.name for ax in got.axes] == ["batch", "x", "y"]
+            assert axis_sizes(got.axes) == (1, 1, 1)
+            assert axis_names(got.axes) == ("batch", "x", "y")
 
 
 class TestNanVariantsIgnoreNaNs:
@@ -199,7 +191,7 @@ class TestNanVariantsIgnoreNaNs:
 class TestWhereBroadcasting:
     def test_where_mask_on_subset_axis_is_broadcast_before_reducing(self, x4):
         x = _make_named()
-        mask = array(jnp.array([True, False, True, False]), (x4,))
+        mask = array([True, False, True, False], (x4,))
 
         got = reductions.sum(x, axis="x", where=mask)
         want = jnp.sum(x.array, axis=1, where=mask.array[None, :, None])
@@ -208,7 +200,7 @@ class TestWhereBroadcasting:
 
     def test_where_mask_supported_by_any_and_all(self, x4):
         x = _make_named(bool_input=True)
-        mask = array(jnp.array([True, True, False, False]), (x4,))
+        mask = array([True, True, False, False], (x4,))
 
         got = reductions.any(x, axis="x", where=mask)
         want = jnp.any(x.array, axis=1, where=mask.array[None, :, None])
@@ -363,22 +355,22 @@ class TestAverage:
         got = reductions.average(x, axis="x")
         want = jnp.average(x.array, axis=1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "y"]
+        assert axis_names(got.axes) == ("batch", "y")
         np.testing.assert_allclose(got.array, want)
 
     def test_weighted_average_broadcasts_named_weights(self, x4):
         x = _make_named()
-        weights = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (x4,))
+        weights = array([1.0, 2.0, 3.0, 4.0], (x4,))
 
         got = reductions.average(x, axis="x", weights=weights)
         want = jnp.average(x.array, axis=1, weights=jnp.broadcast_to(weights.array[None, :, None], x.shape))
 
-        assert [ax.name for ax in got.axes] == ["batch", "y"]
+        assert axis_names(got.axes) == ("batch", "y")
         np.testing.assert_allclose(got.array, want)
 
     def test_returned_includes_sum_of_weights(self, x4):
         x = _make_named()
-        weights = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (x4,))
+        weights = array([1.0, 2.0, 3.0, 4.0], (x4,))
 
         got_average, got_weights = reductions.average(x, axis="x", weights=weights, returned=True)
         broadcast_weights = jnp.broadcast_to(weights.array[None, :, None], x.shape)
@@ -412,7 +404,7 @@ class TestMedianVariants:
         got = getattr(reductions, name)(x, axis="x")
         want = reference(x.array, axis=1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "y"]
+        assert axis_names(got.axes) == ("batch", "y")
         np.testing.assert_allclose(got.array, want)
 
     def test_nanmean_matches_reference_with_nans(self):
@@ -421,7 +413,7 @@ class TestMedianVariants:
         got = reductions.nanmean(x, axis="x")
         want = jnp.nanmean(x.array, axis=1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "y"]
+        assert axis_names(got.axes) == ("batch", "y")
         np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize(
@@ -437,8 +429,8 @@ class TestMedianVariants:
         got = getattr(reductions, name)(x, axis="x", keepdims=True)
         want = reference(x.array, axis=1, keepdims=True)
 
-        assert [ax.name for ax in got.axes] == ["batch", "x", "y"]
-        assert [ax.size for ax in got.axes] == [3, 1, 5]
+        assert axis_names(got.axes) == ("batch", "x", "y")
+        assert axis_sizes(got.axes) == (3, 1, 5)
         np.testing.assert_allclose(got.array, want)
 
 
@@ -454,12 +446,12 @@ class TestQuantileVariants:
     )
     def test_scalar_quantile_matches_reference(self, name, reference, q):
         x = _make_named_with_nan() if name.startswith("nan") else _make_named()
-        q_named = array(jnp.asarray(q), ())
+        q_named = array(q, ())
 
         got = getattr(reductions, name)(x, q_named, axis="x")
         want = reference(x.array, q, axis=1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "y"]
+        assert axis_names(got.axes) == ("batch", "y")
         np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize(
@@ -472,13 +464,13 @@ class TestQuantileVariants:
     def test_vector_quantiles_insert_named_axis(self, name, reference, q_values):
         x = _make_named()
         q_axis = Axis(3, "quantile")
-        q = array(jnp.asarray(q_values), (q_axis,))
+        q = array(q_values, (q_axis,))
 
         got = getattr(reductions, name)(x, q, axis="x", index=1)
         want = jnp.moveaxis(reference(x.array, jnp.asarray(q_values), axis=1), 0, 1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "quantile", "y"]
-        assert [ax.size for ax in got.axes] == [3, 3, 5]
+        assert axis_names(got.axes) == ("batch", "quantile", "y")
+        assert axis_sizes(got.axes) == (3, 3, 5)
         np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize(
@@ -490,12 +482,12 @@ class TestQuantileVariants:
     )
     def test_vector_quantiles_support_negative_insertion_index(self, name, reference, q_values):
         x = _make_named()
-        q = array(jnp.asarray(q_values), (Axis(3, "quantile"),))
+        q = array(q_values, (Axis(3, "quantile"),))
 
         got = getattr(reductions, name)(x, q, axis="x", index=-1)
         want = jnp.moveaxis(reference(x.array, jnp.asarray(q_values), axis=1), 0, -1)
 
-        assert [ax.name for ax in got.axes] == ["batch", "y", "quantile"]
+        assert axis_names(got.axes) == ("batch", "y", "quantile")
         np.testing.assert_allclose(got.array, want)
 
     @pytest.mark.parametrize(
@@ -509,19 +501,19 @@ class TestQuantileVariants:
     )
     def test_full_reduction_and_keepdims(self, name, reference, q):
         x = _make_named_with_nan() if name.startswith("nan") else _make_named()
-        q_named = array(jnp.asarray(q), ())
+        q_named = array(q, ())
 
         got = getattr(reductions, name)(x, q_named, axis=None, keepdims=True)
         want = reference(x.array, q, axis=None, keepdims=True)
 
-        assert [ax.name for ax in got.axes] == ["batch", "x", "y"]
-        assert [ax.size for ax in got.axes] == [1, 1, 1]
+        assert axis_names(got.axes) == ("batch", "x", "y")
+        assert axis_sizes(got.axes) == (1, 1, 1)
         np.testing.assert_allclose(got.array, want)
 
     def test_weighted_quantile_uses_inverted_cdf(self, x4):
         x = _make_named()
-        weights = array(jnp.array([1.0, 2.0, 3.0, 4.0]), (x4,))
-        q = array(jnp.asarray(0.5), ())
+        weights = array([1.0, 2.0, 3.0, 4.0], (x4,))
+        q = array(0.5, ())
 
         got = reductions.quantile(x, q, axis="x", method="inverted_cdf", weights=weights)
         broadcast_weights = jnp.broadcast_to(weights.array[None, :, None], x.shape)
@@ -554,7 +546,7 @@ class TestQuantileValidation:
     )
     def test_empty_axis_selection_raises(self, name):
         x = _make_named()
-        q = array(jnp.asarray(0.5), ())
+        q = array(0.5, ())
 
         with pytest.raises(ValueError, match="selects no axes"):
             getattr(reductions, name)(x, q, axis=[])
@@ -565,7 +557,7 @@ class TestQuantileValidation:
     )
     def test_quantile_axis_name_clash_raises(self, name):
         x = _make_named()
-        q = array(jnp.asarray([0.25, 0.5]), (Axis(2, "batch"),))
+        q = array([0.25, 0.5], (Axis(2, "batch"),))
 
         with pytest.raises(ValueError, match="clashes with an axis"):
             getattr(reductions, name)(x, q, axis="x")
@@ -576,7 +568,7 @@ class TestQuantileValidation:
     )
     def test_invalid_insertion_index_raises(self, name):
         x = _make_named()
-        q = array(jnp.asarray([0.25, 0.5]), (Axis(2, "quantile"),))
+        q = array([0.25, 0.5], (Axis(2, "quantile"),))
 
         with pytest.raises((ValueError, IndexError)):
             getattr(reductions, name)(x, q, axis="x", index=10)
@@ -620,7 +612,7 @@ class TestWrapReductionCallDirectly:
 
 class TestWrapAxiswiseCallDirectly:
     def test_axis_none_passes_through_to_the_wrapped_function(self, x4):
-        a = array(jnp.arange(4.0), (x4,))
+        a = arange(x4, dtype=jnp.float32)
         wrapped = reductions.wrap_axiswise_call(jnp.sort)
 
         got = wrapped(a, axis=None)

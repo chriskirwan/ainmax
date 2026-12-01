@@ -6,16 +6,15 @@ import jax.scipy.special as jspecial
 import jax.test_util as jtu
 import numpy as np
 import pytest
-from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm import special
+from ainmax import Axis
+from ainmax.feidhm import array, special
+from util import make_named as _make_named, tol_for as _tol_for
 
 
 jax.config.update("jax_enable_x64", True)
 
 FLOAT_DTYPES = (jnp.float32, jnp.float64)
 DEFAULT_TOL = {jnp.float32: 1e-5, jnp.float64: 1e-12}
-AXIS_SHAPE = (("batch", 3), ("x", 4))
 
 
 @dataclass(frozen=True)
@@ -70,24 +69,6 @@ BINARY_RECORDS = [
 ]
 
 
-def _sample(key: jax.Array, shape: tuple[int, ...], dtype, domain: tuple[float, float]):
-    if jnp.issubdtype(dtype, jnp.integer):
-        lo, hi = int(domain[0]), int(domain[1])
-        return jax.random.randint(key, shape, lo, hi + 1, dtype=dtype)
-    lo, hi = domain
-    return jax.random.uniform(key, shape, minval=lo, maxval=hi, dtype=dtype)
-
-
-def _make_named(key: jax.Array, dtype, domain: tuple[float, float]) -> NamedArrayImpl:
-    axes = tuple(Axis(size, name) for name, size in AXIS_SHAPE)
-    shape = tuple(size for _, size in AXIS_SHAPE)
-    return NamedArrayImpl(_sample(key, shape, dtype, domain), axes)
-
-
-def _tol_for(record, dtype) -> float:
-    return record.tol.get(dtype, 1e-6)
-
-
 @pytest.mark.parametrize("dtype", FLOAT_DTYPES, ids=str)
 @pytest.mark.parametrize("record", UNARY_RECORDS, ids=lambda r: r.name)
 def test_unary_special_matches_reference(record: SpecialUnaryRecord, dtype) -> None:
@@ -130,7 +111,7 @@ def test_unary_special_grad(record: SpecialUnaryRecord) -> None:
     x = _make_named(jax.random.key(1), jnp.float64, record.domain)
 
     def f(arr):
-        return getattr(special, record.name)(NamedArrayImpl(arr, x.axes)).array.sum()
+        return getattr(special, record.name)(array(arr, x.axes)).array.sum()
 
     jtu.check_grads(f, (x.array,), order=1, modes=["rev"])
 
@@ -146,14 +127,18 @@ def test_binary_special_grad(record: SpecialBinaryRecord) -> None:
     y = _make_named(k2, jnp.float64, record.domain)
 
     def f(a, b):
-        return getattr(special, record.name)(NamedArrayImpl(a, x.axes), NamedArrayImpl(b, y.axes)).array.sum()
+        return getattr(special, record.name)(array(a, x.axes), array(b, y.axes)).array.sum()
 
     jtu.check_grads(f, (x.array, y.array), order=1, modes=["rev"])
 
 
 def test_logsumexp_matches_reference() -> None:
-    x = NamedArrayImpl(jnp.arange(12.0, dtype=jnp.float64).reshape(3, 4), (Axis(3, "batch"), Axis(4, "x")))
-    b = NamedArrayImpl(jnp.linspace(1.0, 2.0, 4, dtype=jnp.float64), (Axis(4, "x"),))
+    x = array(
+        [[0.0, 1.0, 2.0, 3.0], [4.0, 5.0, 6.0, 7.0], [8.0, 9.0, 10.0, 11.0]],
+        (Axis(3, "batch"), Axis(4, "x")),
+        dtype=jnp.float64,
+    )
+    b = array([1.0, 4.0 / 3.0, 5.0 / 3.0, 2.0], (Axis(4, "x"),), dtype=jnp.float64)
 
     got = special.logsumexp(x, axis="x", b=b)
     want = jspecial.logsumexp(x.array, axis=1, b=b.array)

@@ -1,30 +1,29 @@
 import jax.numpy as jnp
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis, axis_sizes, feidhm
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 
 
-axis_names = st.sampled_from(["x", "y", "z", "batch", "link"])
-axis_sizes = st.integers(min_value=1, max_value=16)
+axis_name_st = st.sampled_from(["x", "y", "z", "batch", "link"])
+axis_size_st = st.integers(min_value=1, max_value=16)
 
 
 @st.composite
 def named_axes(draw):
-    return Axis(draw(axis_sizes), draw(axis_names))
+    return Axis(draw(axis_size_st), draw(axis_name_st))
 
 
 @st.composite
 def anonymous_axes(draw):
-    return Axis(draw(axis_sizes))
+    return Axis(draw(axis_size_st))
 
 
 @st.composite
 def disjoint_named_axis_tuples(draw, min_size=0, max_size=4):
     """A tuple of named axes with no repeated name -- the precondition
     `concatenate_axes` and friends actually want."""
-    names = draw(st.lists(axis_names, min_size=min_size, max_size=max_size, unique=True))
-    return tuple(Axis(draw(axis_sizes), name) for name in names)
+    names = draw(st.lists(axis_name_st, min_size=min_size, max_size=max_size, unique=True))
+    return tuple(Axis(draw(axis_size_st), name) for name in names)
 
 
 @st.composite
@@ -34,10 +33,10 @@ def disjoint_named_axis_tuple_pairs(draw, max_size=3):
     where cross-input disjointedness is the interesting precondition.
 
     """
-    names = draw(st.lists(axis_names, min_size=0, max_size=max_size * 2, unique=True))
+    names = draw(st.lists(axis_name_st, min_size=0, max_size=max_size * 2, unique=True))
     split = draw(st.integers(min_value=0, max_value=len(names)))
-    a = tuple(Axis(draw(axis_sizes), name) for name in names[:split])
-    b = tuple(Axis(draw(axis_sizes), name) for name in names[split:])
+    a = tuple(Axis(draw(axis_size_st), name) for name in names[:split])
+    b = tuple(Axis(draw(axis_size_st), name) for name in names[split:])
     return a, b
 
 
@@ -48,8 +47,8 @@ def duplicate_named_axis_pair(draw):
     about, independent of whether the sizes happen to agree (that's a
     separate concern, already covered by union_axes/intersect_axes's own
     "conflicting sizes" checks elsewhere)."""
-    name = draw(axis_names)
-    return Axis(draw(axis_sizes), name), Axis(draw(axis_sizes), name)
+    name = draw(axis_name_st)
+    return Axis(draw(axis_size_st), name), Axis(draw(axis_size_st), name)
 
 
 @st.composite
@@ -71,10 +70,10 @@ def named_arrays(draw, *, min_dims=1, max_dims=3, dtype=jnp.float32, min_value=-
     or by the loss of precision that comes with huge magnitudes.
     """
     axes = draw(disjoint_named_axis_tuples(min_size=min_dims, max_size=max_dims))
-    shape = tuple(ax.size for ax in axes)
+    shape = axis_sizes(axes)
     elements = st.floats(min_value, max_value, width=32, allow_nan=False, allow_infinity=False, allow_subnormal=False)
     data = draw(hnp.arrays(dtype, shape, elements=elements))
-    return array(jnp.asarray(data), axes)
+    return feidhm.array(jnp.asarray(data), axes)
 
 
 @st.composite

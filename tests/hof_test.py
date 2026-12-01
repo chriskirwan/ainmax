@@ -1,24 +1,24 @@
 import jax
 import jax.numpy as jnp
-import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis, feidhm as axf
 from ainmax._src.hof import checkpointed_scan, fold, scan, vmap
+from util import assert_close as _assert_close
 
 
-def _named(data, *axes):
-    return array(jnp.asarray(data), axes)
-
-
-def _assert_close(got, want, tol=1e-5):
-    np.testing.assert_allclose(np.asarray(got), np.asarray(want), rtol=tol, atol=tol)
+def _grid(*axes):
+    values = axf.zeros(axes)
+    stride = 1
+    for axis in reversed(axes):
+        values = values + axf.iota(axes, axis) * stride
+        stride *= axis.size
+    return values
 
 
 class TestVmap:
     def test_maps_named_axis_and_preserves_output_axes(self):
         batch, feature = Axis(3, "batch"), Axis(2, "feature")
-        x = _named(jnp.arange(6.0).reshape(3, 2), batch, feature)
+        x = _grid(batch, feature)
 
         result = vmap(lambda row: row * 2, "batch")(x)
 
@@ -27,18 +27,18 @@ class TestVmap:
 
     def test_maps_multiple_named_axes_in_selector_order(self):
         batch, time, feature = Axis(2, "batch"), Axis(3, "time"), Axis(4, "feature")
-        x = _named(jnp.arange(24.0).reshape(2, 3, 4), batch, time, feature)
+        x = _grid(batch, time, feature)
 
         result = vmap(lambda value: value + 1, ("time", "batch"))(x)
 
         assert result.axes == (time, batch, feature)
-        _assert_close(result.array, jnp.transpose(x.array, (1, 0, 2)) + 1)
+        _assert_close(result.array, (axf.transpose(x, ("time", "batch", "feature")) + 1).array)
 
     def test_maps_nested_named_pytrees_and_reuses_unmapped_arguments(self):
         batch, feature = Axis(3, "batch"), Axis(2, "feature")
-        x = _named(jnp.arange(6.0).reshape(3, 2), batch, feature)
-        y = _named(jnp.arange(6.0, 12.0).reshape(3, 2), batch, feature)
-        bias = _named(jnp.array([10.0, 20.0]), feature)
+        x = _grid(batch, feature)
+        y = x + 6
+        bias = axf.array([10.0, 20.0], feature)
 
         result = vmap(lambda pair, offset: {"sum": pair[0] + pair[1] + offset}, "batch")((x, y), bias)
 
@@ -47,8 +47,8 @@ class TestVmap:
 
     def test_unmapped_named_input_is_available_in_each_mapped_call(self):
         batch, feature = Axis(3, "batch"), Axis(2, "feature")
-        x = _named(jnp.arange(6.0).reshape(3, 2), batch, feature)
-        offset = _named(jnp.array([5.0, 7.0]), feature)
+        x = _grid(batch, feature)
+        offset = axf.array([5.0, 7.0], feature)
 
         result = vmap(lambda row, bias: row + bias, "batch")(x, offset)
 
@@ -57,7 +57,7 @@ class TestVmap:
 
     def test_out_axes_reorders_named_result_axes(self):
         batch, feature = Axis(3, "batch"), Axis(2, "feature")
-        x = _named(jnp.arange(6.0).reshape(3, 2), batch, feature)
+        x = _grid(batch, feature)
 
         result = vmap(lambda row: row, "batch", out_axes=("feature", "batch"))(x)
 
@@ -66,7 +66,7 @@ class TestVmap:
 
     def test_plain_array_output_gets_anonymous_unmapped_axes(self):
         batch = Axis(3, "batch")
-        x = _named(jnp.arange(3.0), batch)
+        x = axf.arange(batch, dtype=jnp.float32)
 
         result = vmap(lambda item: jnp.array([item.array, item.array + 1]), "batch")(x)
 
@@ -75,15 +75,15 @@ class TestVmap:
 
     def test_vmap_composes_with_jit_and_grad(self):
         batch, feature = Axis(3, "batch"), Axis(2, "feature")
-        x = _named(jnp.arange(6.0).reshape(3, 2), batch, feature)
-        mapped = vmap(lambda row: jnp.sum(row.array**2), "batch")
+        x = _grid(batch, feature)
+        mapped = vmap(lambda row: (row**2).sum(), "batch")
 
         result = jax.jit(mapped)(x)
-        grad = jax.grad(lambda value: mapped(value).array.sum())(x)
+        grad = jax.grad(lambda value: mapped(value).sum().array)(x)
 
         assert result.axes == (batch,)
         assert grad.axes == x.axes
-        _assert_close(result.array, jnp.sum(x.array**2, axis=1))
+        _assert_close(result.array, axf.sum(x**2, "feature").array)
         _assert_close(grad.array, 2 * x.array)
 
     def test_invalid_callable_empty_axes_and_missing_axis_raise(self):
@@ -92,24 +92,24 @@ class TestVmap:
         with pytest.raises(ValueError, match="at least one axis"):
             vmap(lambda x: x, ())
         with pytest.raises(ValueError, match="no argument has axis"):
-            vmap(lambda x: x, "missing")(_named(jnp.ones(2), Axis(2, "feature")))
+            vmap(lambda x: x, "missing")(axf.ones(Axis(2, "feature")))
 
     def test_inconsistent_sizes_names_and_duplicate_selectors_raise(self):
         with pytest.raises(ValueError, match="inconsistent sizes"):
             vmap(lambda x, y: x + y, 0)(
-                _named(jnp.ones((2, 3)), Axis(2, "batch"), Axis(3, "x")),
-                _named(jnp.ones((4, 3)), Axis(4, "batch"), Axis(3, "x")),
+                axf.ones((Axis(2, "batch"), Axis(3, "x"))),
+                axf.ones((Axis(4, "batch"), Axis(3, "x"))),
             )
         with pytest.raises(ValueError, match="differently named"):
             vmap(lambda x, y: x + y, 0)(
-                _named(jnp.ones((2,)), Axis(2, "batch")),
-                _named(jnp.ones((2,)), Axis(2, "other")),
+                axf.ones(Axis(2, "batch")),
+                axf.ones(Axis(2, "other")),
             )
         with pytest.raises(ValueError, match="same axis"):
-            vmap(lambda x: x, ("batch", 0))(_named(jnp.ones((2, 3)), Axis(2, "batch"), Axis(3, "x")))
+            vmap(lambda x: x, ("batch", 0))(axf.ones((Axis(2, "batch"), Axis(3, "x"))))
 
     def test_positional_axis_out_of_range_raises(self):
-        x = _named(jnp.ones(3), Axis(3, "feature"))
+        x = axf.ones(Axis(3, "feature"))
         with pytest.raises(ValueError, match="out of range"):
             vmap(lambda item: item, 1)(x)
 
@@ -117,30 +117,30 @@ class TestVmap:
 class TestScan:
     def test_scan_accumulates_and_stacks_named_output(self):
         time, feature = Axis(4, "time"), Axis(2, "feature")
-        xs = _named(jnp.arange(8.0).reshape(4, 2), time, feature)
-        init = _named(jnp.zeros(2), feature)
+        xs = _grid(time, feature)
+        init = axf.zeros(feature)
 
         carry, ys = scan(lambda carry, x: (carry + x, carry + x), "time")(init, xs)
 
         assert carry.axes == init.axes
         assert ys.axes == (time, feature)
-        _assert_close(carry.array, jnp.sum(xs.array, axis=0))
-        _assert_close(ys.array, jnp.cumsum(xs.array, axis=0))
+        _assert_close(carry.array, axf.sum(xs, "time").array)
+        _assert_close(ys.array, axf.cumsum(xs, "time").array)
 
     def test_scan_passes_unmapped_arguments_and_supports_kwargs(self):
         time, feature = Axis(3, "time"), Axis(2, "feature")
-        xs = _named(jnp.arange(6.0).reshape(3, 2), time, feature)
-        offset = _named(jnp.array([2.0, 5.0]), feature)
+        xs = _grid(time, feature)
+        offset = axf.array([2.0, 5.0], feature)
 
-        carry, ys = scan(lambda c, x, bias: (c + x, x + bias), "time")(_named(jnp.zeros(2), feature), xs, bias=offset)
+        carry, ys = scan(lambda c, x, bias: (c + x, x + bias), "time")(axf.zeros(feature), xs, bias=offset)
 
         assert ys.axes == (time, feature)
-        _assert_close(carry.array, xs.array.sum(axis=0))
+        _assert_close(carry.array, axf.sum(xs, "time").array)
         _assert_close(ys.array, xs.array + offset.array)
 
     def test_scan_stacks_pytrees_and_plain_array_outputs(self):
         time = Axis(3, "time")
-        xs = _named(jnp.arange(3.0), time)
+        xs = axf.arange(time, dtype=jnp.float32)
 
         _, ys = scan(
             lambda carry, x: (carry + x.array, (x.array, {"plain": jnp.stack((x.array, x.array + 1))})),
@@ -154,14 +154,14 @@ class TestScan:
 
     def test_scan_reverse_and_output_axis_reordering(self):
         time, feature = Axis(3, "time"), Axis(2, "feature")
-        xs = _named(jnp.arange(6.0).reshape(3, 2), time, feature)
+        xs = _grid(time, feature)
 
         carry, ys = scan(
             lambda c, x: (c + x, x),
             "time",
             reverse=True,
             out_axes=("feature", "time"),
-        )(_named(jnp.zeros(2), feature), xs)
+        )(axf.zeros(feature), xs)
 
         assert ys.axes == (feature, time)
         _assert_close(carry.array, xs.array.sum(axis=0))
@@ -178,9 +178,9 @@ class TestScan:
 
     def test_scan_supports_remat_checkpoint_blocks_and_jit(self):
         time, feature = Axis(5, "time"), Axis(2, "feature")
-        xs = _named(jnp.arange(10.0).reshape(5, 2), time, feature)
-        fn = lambda carry, x: (jnp.sin(carry + x.array), carry + x.array)
-        init = jnp.ones(2)
+        xs = _grid(time, feature)
+        fn = lambda carry, x: (axf.sin(carry + x), carry + x)
+        init = axf.ones(feature)
 
         baseline = scan(fn, "time")(init, xs)
         rematerialized = scan(fn, "time", remat=True)(init, xs)
@@ -195,15 +195,16 @@ class TestScan:
 
     def test_scan_gradients_match_uncheckpointed_scan(self):
         time = Axis(5, "time")
-        xs = _named(jnp.arange(1.0, 6.0), time)
-        fn = lambda carry, x: (carry * 0.5 + x.array, carry * x.array)
+        xs = axf.arange(time, start=1.0)
+        fn = lambda carry, x: (carry * 0.5 + x, carry * x)
 
         def loss(init, block_size):
             carry, ys = scan(fn, "time", block_size=block_size)(init, xs)
-            return carry + ys.array.sum()
+            return carry.array + ys.sum().array
 
-        expected = jax.grad(lambda init: loss(init, None))(jnp.array(1.0))
-        actual = jax.grad(lambda init: loss(init, 2))(jnp.array(1.0))
+        init = axf.array(1.0, ())
+        expected = jax.grad(lambda init: loss(init, None))(init)
+        actual = jax.grad(lambda init: loss(init, 2))(init)
 
         _assert_close(actual, expected)
 
@@ -217,11 +218,11 @@ class TestScan:
 
     def test_scan_requires_carry_structure_and_axes_to_remain_stable(self):
         time = Axis(2, "time")
-        xs = _named(jnp.ones(2), time)
-        initial = _named(jnp.zeros(2), Axis(2, "feature"))
+        xs = axf.ones(time)
+        initial = axf.zeros(Axis(2, "feature"))
         with pytest.raises((TypeError, ValueError), match="carry"):
             scan(
-                lambda carry, x: (_named(carry.array, Axis(2, "other")), x),
+                lambda carry, x: (axf.array(carry.array, Axis(2, "other")), x),
                 "time",
             )(initial, xs)
 
@@ -229,25 +230,26 @@ class TestScan:
 class TestFold:
     def test_fold_returns_only_final_carry(self):
         time, feature = Axis(4, "time"), Axis(2, "feature")
-        xs = _named(jnp.arange(8.0).reshape(4, 2), time, feature)
-        init = _named(jnp.ones(2), feature)
+        xs = _grid(time, feature)
+        init = axf.ones(feature)
 
         result = fold(lambda carry, x: carry + x, "time")(init, xs)
 
         assert result.axes == (feature,)
-        _assert_close(result.array, init.array + xs.array.sum(axis=0))
+        _assert_close(result.array, init.array + axf.sum(xs, "time").array)
 
     def test_fold_supports_reverse_remat_and_blocking(self):
         time = Axis(5, "time")
-        xs = _named(jnp.arange(5.0), time)
-        fn = lambda carry, x: carry * 2 + x.array
+        xs = axf.arange(time, dtype=jnp.float32)
+        fn = lambda carry, x: carry * 2 + x
 
-        expected = fold(fn, "time", reverse=True)(jnp.array(1.0), xs)
+        init = axf.array(1.0, ())
+        expected = fold(fn, "time", reverse=True)(init, xs)
         for kwargs in ({"remat": True}, {"block_size": 2}, {"block_size": "sqrt", "reverse": True}):
-            result = fold(fn, "time", **kwargs)(jnp.array(1.0), xs)
-            reference = fold(fn, "time", reverse=kwargs.get("reverse", False))(jnp.array(1.0), xs)
+            result = fold(fn, "time", **kwargs)(init, xs)
+            reference = fold(fn, "time", reverse=kwargs.get("reverse", False))(init, xs)
             _assert_close(result, reference)
-        _assert_close(expected, fold(fn, "time", block_size=2, reverse=True)(jnp.array(1.0), xs))
+        _assert_close(expected, fold(fn, "time", block_size=2, reverse=True)(init, xs))
 
     def test_fold_without_scanned_inputs_and_invalid_multi_axis(self):
         time = Axis(3, "time")

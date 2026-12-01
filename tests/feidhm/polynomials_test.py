@@ -2,9 +2,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
-from ainmax._src.feidhm.creation import ones
+from ainmax import Axis
 from ainmax._src.feidhm.polynomials import (
     poly,
     polyadd,
@@ -20,22 +18,22 @@ from ainmax._src.feidhm.polynomials import (
     polyval,
     roots,
 )
+from ainmax.feidhm import array, ones
+from util import named_vector as na
 
 
-A = jnp.array([1.0, -2.0, 3.0, 4.0])
-B = jnp.array([2.0, 5.0])
-
-
-def na(a, axis="c"):
-    return array(a, Axis(a.shape[0], axis))
+A = [1.0, -2.0, 3.0, 4.0]
+B = [2.0, 5.0]
+A_REF = jnp.asarray(A)
+B_REF = jnp.asarray(B)
 
 
 class TestCoefficientArithmetic:
     @pytest.mark.parametrize("fn, jfn", [(polyadd, jnp.polyadd), (polysub, jnp.polysub), (polymul, jnp.polymul)])
     def test_matches_jnp(self, fn, jfn):
         got = fn(na(A), na(B))
-        np.testing.assert_allclose(got.array, jfn(A, B))
-        assert got.axes == (Axis(got.array.shape[0]),)
+        np.testing.assert_allclose(got.array, jfn(A_REF, B_REF))
+        assert got.axes == (Axis(got.shape[0]),)
 
     def test_axis_naming_and_raw_input_rank_check(self):
         assert polyadd(na(A), na(B), "out").axes[0].name == "out"
@@ -45,21 +43,21 @@ class TestCoefficientArithmetic:
     def test_polydiv_namedtuple(self):
         got = polydiv(na(A), na(B), "d")
         assert isinstance(got, PolyDiv)
-        q, r = jnp.polydiv(A, B)
+        q, r = jnp.polydiv(A_REF, B_REF)
         np.testing.assert_allclose(got.q.array, q)
         np.testing.assert_allclose(got.r.array, r)
         assert got.q.axes[0].name == got.r.axes[0].name == "d"
 
     def test_jit(self):
         f = jax.jit(lambda a, b: polymul(a, b))
-        np.testing.assert_allclose(f(na(A), na(B)).array, jnp.polymul(A, B))
+        np.testing.assert_allclose(f(na(A), na(B)).array, jnp.polymul(A_REF, B_REF))
 
 
 class TestCalculus:
     def test_der_int_roundtrip(self):
         d = polyder(polyint(na(A), 2), 2)
         np.testing.assert_allclose(d.array, A)
-        assert polyint(na(A), 2, k=na(jnp.array([1.0, 2.0]), "k")).array.shape == (6,)
+        assert polyint(na(A), 2, k=na([1.0, 2.0], "k")).shape == (6,)
 
     def test_polyder_too_high(self):
         with pytest.raises(ValueError, match="smaller"):
@@ -68,21 +66,21 @@ class TestCalculus:
 
 class TestEvaluation:
     def test_polyval_keeps_x_axes(self):
-        x = array(jnp.linspace(0, 1, 6).reshape(2, 3), {"i": 2, "j": 3})
+        x = array([[0.0, 0.2, 0.4], [0.6, 0.8, 1.0]], {"i": 2, "j": 3})
         got = polyval(na(A), x)
         assert got.axes == x.axes
-        np.testing.assert_allclose(got.array, jnp.polyval(A, x.array))
+        np.testing.assert_allclose(got.array, jnp.polyval(A_REF, x.array))
 
     def test_poly_roots_roundtrip(self):
-        r = jnp.array([1.0, 2.0, 3.0])
+        r = [1.0, 2.0, 3.0]
         c = poly(na(r), "c")
         assert c.axes == (Axis(4, "c"),)
-        np.testing.assert_allclose(c.array, jnp.poly(r))
+        np.testing.assert_allclose(c.array, jnp.poly(jnp.asarray(r)))
         np.testing.assert_allclose(jnp.sort(roots(c).array.real), r, atol=1e-4)
 
     def test_poly_matrix(self):
-        m = jnp.diag(jnp.array([1.0, 2.0]))
-        np.testing.assert_allclose(poly(array(m, {"a": 2, "b": 2})).array, jnp.poly(m))
+        m = [[1.0, 0.0], [0.0, 2.0]]
+        np.testing.assert_allclose(poly(array(m, {"a": 2, "b": 2})).array, jnp.poly(jnp.asarray(m)))
         with pytest.raises(ValueError):
             poly(ones({"a": 2, "b": 3}))
 

@@ -1,10 +1,8 @@
 import jax
 import jax.numpy as jnp
 import jax.scipy.linalg as jsl
-import numpy as np
 import pytest
-from ainmax._src.axis import Axis
-from ainmax._src.feidhm.constructors import array
+from ainmax import Axis
 from ainmax._src.feidhm.linalg import (
     cho_factor,
     cho_solve,
@@ -44,14 +42,8 @@ from ainmax._src.feidhm.linalg import (
     svdvals,
     vector_norm,
 )
-
-
-def _named(data, *axes):
-    return array(jnp.asarray(data), axes)
-
-
-def _assert_close(got, want, tol=1e-5):
-    np.testing.assert_allclose(np.asarray(got), np.asarray(want), rtol=tol, atol=tol)
+from ainmax.feidhm import array, broadcast_to, identity, ones
+from util import assert_close as _assert_close
 
 
 class TestEigendecompositions:
@@ -59,7 +51,7 @@ class TestEigendecompositions:
         batch, row, col, values = Axis(2, "batch"), Axis(3, "row"), Axis(3, "col"), Axis(3, "eigenvalue")
         base = jnp.array([[3.0, 1.0, 0.0], [1.0, 2.0, 0.5], [0.0, 0.5, 1.0]])
         data = jnp.stack((base, base + jnp.eye(3)))
-        a = _named(data, batch, row, col)
+        a = array(data, (batch, row, col))
 
         result = eigh(a, eigval_axis=values, eigvec_axes=(row, Axis(3, "eigenvector")))
 
@@ -74,7 +66,8 @@ class TestEigendecompositions:
     def test_eigh_general_accepts_non_trailing_matrix_axes(self):
         row, col, batch = Axis(2, "row"), Axis(2, "col"), Axis(3, "batch")
         matrix = jnp.array([[2.0, 1.0], [1.0, 4.0]])
-        a = _named(jnp.broadcast_to(matrix[:, :, None], (2, 2, 3)), row, col, batch)
+        a = array(matrix, (row, col))
+        a = broadcast_to(a, (batch, row, col))
 
         values, vectors = eigh_general(a, matrix_axes=("row", "col"))
 
@@ -84,15 +77,15 @@ class TestEigendecompositions:
 
     def test_eigh_and_eigvals_validate_square_and_uplo(self):
         with pytest.raises(ValueError, match="requires square matrices"):
-            eigh(_named(jnp.ones((2, 3)), Axis(2, "r"), Axis(3, "c")))
+            eigh(ones((Axis(2, "r"), Axis(3, "c"))))
         with pytest.raises(ValueError, match="UPLO"):
-            eigvalsh(_named(jnp.eye(2), Axis(2, "r"), Axis(2, "c")), UPLO="X")
+            eigvalsh(identity({"r": 2, "c": 2}), UPLO="X")
 
     def test_eig_and_eigvals_match_jax_for_general_matrix(self):
         row, col = Axis(2, "row"), Axis(2, "col")
         data = jnp.array([[1.0, 2.0], [3.0, 4.0]])
-        result = eig(_named(data, row, col), eigvec_axes=(row, col))
-        values = eigvals(_named(data, row, col))
+        result = eig(array(data, (row, col)), eigvec_axes=(row, col))
+        values = eigvals(array(data, (row, col)))
 
         assert result.eigenvalues.axes == values.axes == (Axis(2),)
         _assert_close(result.eigenvalues.array, jnp.linalg.eigvals(data))
@@ -102,7 +95,7 @@ class TestEigendecompositions:
     def test_eig_general_can_omit_both_eigenvector_sets(self):
         a = jnp.diag(jnp.array([2.0, 5.0]))
         out = eig_general(
-            _named(a, Axis(2, "r"), Axis(2, "c")),
+            array(a, (Axis(2, "r"), Axis(2, "c"))),
             compute_left_eigenvectors=False,
             compute_right_eigenvectors=False,
         )
@@ -115,7 +108,7 @@ class TestSVDAndQR:
     def test_svd_reconstructs_rectangular_matrix_in_both_modes(self):
         row, col = Axis(3, "row"), Axis(2, "col")
         data = jnp.array([[1.0, 2.0], [3.0, 4.0], [5.0, 7.0]])
-        a = _named(data, row, col)
+        a = array(data, (row, col))
 
         for full in (False, True):
             result = svd(a, full_matrices=full)
@@ -126,7 +119,7 @@ class TestSVDAndQR:
 
     def test_svdvals_and_compute_uv_false_match_jax(self):
         a = jnp.array([[1.0, 2.0], [3.0, 4.0], [2.0, 1.0]])
-        named = _named(a, Axis(3, "r"), Axis(2, "c"))
+        named = array(a, (Axis(3, "r"), Axis(2, "c")))
 
         values = svdvals(named)
         only_values = svd(named, compute_uv=False)
@@ -136,7 +129,7 @@ class TestSVDAndQR:
         _assert_close(only_values.array, values.array)
 
     def test_svd_rejects_incompatible_options(self):
-        a = _named(jnp.ones((2, 3)), Axis(2, "r"), Axis(3, "c"))
+        a = ones((Axis(2, "r"), Axis(3, "c")))
         with pytest.raises(ValueError, match="subset_by_index"):
             svd(a, subset_by_index=(0, 1))
         with pytest.raises(ValueError, match="compute_uv=False"):
@@ -144,7 +137,7 @@ class TestSVDAndQR:
 
     def test_qr_reduced_complete_and_r_modes(self):
         data = jnp.array([[1.0, 2.0], [3.0, 5.0], [2.0, 7.0]])
-        a = _named(data, Axis(3, "row"), Axis(2, "col"))
+        a = array(data, (Axis(3, "row"), Axis(2, "col")))
 
         reduced = qr(a)
         complete = qr(a, mode="complete")
@@ -161,7 +154,7 @@ class TestSVDAndQR:
 
     def test_pivoted_qr_returns_permutation_and_reconstructs(self):
         data = jnp.array([[1.0, 0.0, 4.0], [2.0, 1.0, 0.0], [0.0, 3.0, 1.0]])
-        a = _named(data, Axis(3, "row"), Axis(3, "col"))
+        a = array(data, (Axis(3, "row"), Axis(3, "col")))
 
         result = qr(a, pivoting=True)
         only_r = qr(a, mode="r", pivoting=True)
@@ -173,17 +166,17 @@ class TestSVDAndQR:
 
     def test_qr_rejects_incompatible_options(self):
         with pytest.raises(ValueError, match="does not compute q"):
-            qr(jnp.eye(2), q_axes=(Axis(2), Axis(2)), mode="r")
+            qr(identity({"r": 2, "c": 2}), q_axes=(Axis(2), Axis(2)), mode="r")
         with pytest.raises(ValueError, match="pivoting=False"):
-            qr(jnp.eye(2), p_axis=Axis(2))
+            qr(identity({"r": 2, "c": 2}), p_axis=Axis(2))
 
 
 class TestCholeskyAndLU:
     def test_cholesky_and_cholesky_factor_solve(self):
         row, col = Axis(2, "row"), Axis(2, "col")
         data = jnp.array([[4.0, 1.0], [1.0, 3.0]])
-        a = _named(data, row, col)
-        rhs = _named(jnp.array([1.0, 2.0]), row)
+        a = array(data, (row, col))
+        rhs = array([1.0, 2.0], row)
 
         lower = cholesky(a)
         factor = cho_factor(a, lower=True)
@@ -198,7 +191,7 @@ class TestCholeskyAndLU:
     def test_lu_and_permuted_lu_reconstruct(self):
         row, col = Axis(3, "row"), Axis(3, "col")
         data = jnp.array([[0.0, 2.0, 1.0], [3.0, 1.0, 4.0], [2.0, 5.0, 2.0]])
-        a = _named(data, row, col)
+        a = array(data, (row, col))
 
         result = lu(a)
         permuted = lu(a, permute_l=True)
@@ -215,22 +208,22 @@ class TestCholeskyAndLU:
         row, col = Axis(3, "row"), Axis(3, "col")
         data = jnp.array([[0.0, 2.0, 1.0], [3.0, 1.0, 4.0], [2.0, 5.0, 2.0]])
         rhs_data = jnp.array([2.0, -1.0, 3.0])
-        a = _named(data, row, col)
+        a = array(data, (row, col))
         factor = lu_factor(a)
-        result = lu_solve((factor.lu, factor.pivots), _named(rhs_data, row))
+        result = lu_solve((factor.lu, factor.pivots), array(rhs_data, row))
 
         assert result.axes == (col,)
         _assert_close(result.array, jnp.linalg.solve(data, rhs_data))
 
     def test_lu_permute_l_rejects_p_axes(self):
         with pytest.raises(ValueError, match="does not return p"):
-            lu(jnp.eye(2), p_axes=(Axis(2), Axis(2)), permute_l=True)
+            lu(identity({"r": 2, "c": 2}), p_axes=(Axis(2), Axis(2)), permute_l=True)
 
 
 class TestMatrixMetricsAndTransforms:
     def test_determinants_and_slogdet_match_jax(self):
         data = jnp.array([[2.0, 1.0], [4.0, 3.0]])
-        a = _named(data, Axis(2, "r"), Axis(2, "c"))
+        a = array(data, (Axis(2, "r"), Axis(2, "c")))
 
         sign_log = slogdet(a)
         assert det(a).axes == sign_log.sign.axes == sign_log.logabsdet.axes == ()
@@ -240,7 +233,7 @@ class TestMatrixMetricsAndTransforms:
 
     def test_matrix_rank_and_condition_number(self):
         data = jnp.array([[1.0, 2.0], [2.0, 4.0]])
-        a = _named(data, Axis(2, "r"), Axis(2, "c"))
+        a = array(data, (Axis(2, "r"), Axis(2, "c")))
 
         assert matrix_rank(a).axes == cond(a).axes == ()
         assert matrix_rank(a).array == jnp.linalg.matrix_rank(data)
@@ -250,7 +243,7 @@ class TestMatrixMetricsAndTransforms:
     def test_matrix_and_vector_norms_preserve_non_reduced_axes(self):
         batch, row, col = Axis(2, "batch"), Axis(2, "row"), Axis(3, "col")
         data = jnp.arange(12.0).reshape(2, 2, 3)
-        a = _named(data, batch, row, col)
+        a = array(data, (batch, row, col))
 
         got_matrix = matrix_norm(a, ord="fro")
         got_keep = matrix_norm(a, ord="fro", keepdims=True)
@@ -268,22 +261,22 @@ class TestMatrixMetricsAndTransforms:
     def test_inv_matrix_power_pinv_and_nontrailing_matrix_axes(self):
         row, col, batch = Axis(2, "row"), Axis(3, "col"), Axis(2, "batch")
         data = jnp.array([[[1.0, 2.0], [2.0, 1.0], [0.0, 1.0]], [[2.0, 1.0], [1.0, 2.0], [1.0, 0.0]]])
-        a = _named(data, row, col, batch)
+        a = array(data, (row, col, batch))
         pinv_result = pinv(a, matrix_axes=("row", "col"))
 
         assert pinv_result.axes == (batch, Axis(3, "row"), Axis(2, "col"))
         _assert_close(pinv_result.array, jnp.linalg.pinv(jnp.transpose(data, (2, 0, 1))))
 
-        square = _named(jnp.array([[2.0, 1.0], [1.0, 1.0]]), Axis(2, "r"), Axis(2, "c"))
+        square = array([[2.0, 1.0], [1.0, 1.0]], (Axis(2, "r"), Axis(2, "c")))
         _assert_close(inv(square).array, jnp.linalg.inv(square.array))
         _assert_close(matrix_power(square, 2).array, square.array @ square.array)
         with pytest.raises(ValueError, match="requires square matrices"):
-            inv(_named(jnp.ones((2, 3)), Axis(2, "r"), Axis(3, "c")))
+            inv(ones((Axis(2, "r"), Axis(3, "c"))))
 
     def test_matrix_transpose_keeps_axis_roles(self):
         row, col, batch = Axis(2, "row"), Axis(3, "col"), Axis(4, "batch")
         data = jnp.arange(24).reshape(2, 3, 4)
-        a = _named(data, row, col, batch)
+        a = array(data, (row, col, batch))
 
         result = matrix_transpose(a, matrix_axes=("row", "col"))
 
@@ -292,7 +285,7 @@ class TestMatrixMetricsAndTransforms:
 
     def test_matrix_transpose_rejects_same_matrix_axis(self):
         with pytest.raises(ValueError, match="resolve to the same axis"):
-            matrix_transpose(_named(jnp.eye(2), Axis(2, "r"), Axis(2, "c")), matrix_axes=(0, 0))
+            matrix_transpose(identity({"r": 2, "c": 2}), matrix_axes=(0, 0))
 
 
 class TestLinearSolves:
@@ -300,8 +293,8 @@ class TestLinearSolves:
         batch, row, col, rhs_axis = Axis(2, "batch"), Axis(2, "row"), Axis(2, "col"), Axis(3, "rhs")
         matrices = jnp.array([[[3.0, 1.0], [1.0, 2.0]], [[2.0, 0.0], [1.0, 4.0]]])
         rhs_data = jnp.arange(12.0).reshape(3, 2, 2) + 1
-        a = _named(matrices, batch, row, col)
-        b = _named(rhs_data, rhs_axis, batch, row)
+        a = array(matrices, (batch, row, col))
+        b = array(rhs_data, (rhs_axis, batch, row))
 
         result = solve(a, b)
 
@@ -310,20 +303,20 @@ class TestLinearSolves:
         _assert_close(result.array, want)
 
     def test_solve_can_select_rhs_axis_and_reject_bad_rhs_size(self):
-        a = _named(jnp.array([[2.0, 0.0], [0.0, 4.0]]), Axis(2, "r"), Axis(2, "c"))
-        b = _named(jnp.array([[2.0, 8.0], [4.0, 12.0]]), Axis(2, "r"), Axis(2, "free"))
+        a = array([[2.0, 0.0], [0.0, 4.0]], (Axis(2, "r"), Axis(2, "c")))
+        b = array([[2.0, 8.0], [4.0, 12.0]], (Axis(2, "r"), Axis(2, "free")))
         result = solve(a, b, b_axis="r")
 
         assert result.axes == (Axis(2, "free"), Axis(2, "c"))
         _assert_close(result.array, jnp.linalg.solve(a.array, b.array).T)
         with pytest.raises(ValueError, match="does not have the matrix size"):
-            solve(a, _named(jnp.ones(3), Axis(3, "r")))
+            solve(a, ones(Axis(3, "r")))
 
     def test_solve_triangular_transpose_and_invalid_trans(self):
         row, col = Axis(2, "row"), Axis(2, "col")
         data = jnp.array([[2.0, 0.0], [3.0, 4.0]])
-        a = _named(data, row, col)
-        b = _named(jnp.array([2.0, 11.0]), col)
+        a = array(data, (row, col))
+        b = array([2.0, 11.0], col)
 
         result = solve_triangular(a, b, trans="T", lower=True)
 
@@ -336,7 +329,7 @@ class TestLinearSolves:
         row, col = Axis(4, "row"), Axis(2, "col")
         data = jnp.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [2.0, -1.0]])
         rhs_data = jnp.array([1.0, 2.0, 2.5, -1.0])
-        result = lstsq(_named(data, row, col), _named(rhs_data, row), s_axis=Axis(2, "singular"))
+        result = lstsq(array(data, (row, col)), array(rhs_data, row), s_axis=Axis(2, "singular"))
         want = jnp.linalg.lstsq(data, rhs_data)
 
         assert result.solution.axes == (col,)
@@ -354,7 +347,7 @@ class TestMatrixFunctions:
         from ainmax._src.feidhm.linalg import matrix_exp
 
         data = jnp.array([[0.0, 1.0], [-1.0, 0.0]])
-        a = _named(data, Axis(2, "r"), Axis(2, "c"))
+        a = array(data, (Axis(2, "r"), Axis(2, "c")))
 
         result = expm(a)
 
@@ -366,7 +359,7 @@ class TestMatrixFunctions:
         a_data = jnp.array([[0.0, 0.3], [0.1, -0.2]])
         e_data = jnp.array([[1.0, 0.0], [0.0, 2.0]])
         axes = (Axis(2, "r"), Axis(2, "c"))
-        a, e = _named(a_data, *axes), _named(e_data, *axes)
+        a, e = array(a_data, axes), array(e_data, axes)
 
         result = expm_frechet(a, e)
         derivative = expm_frechet(a, e, compute_expm=False)
@@ -380,7 +373,7 @@ class TestMatrixFunctions:
     def test_sqrtm_polar_schur_and_hessenberg_identities(self):
         data = jnp.array([[4.0, 1.0], [1.0, 3.0]])
         axes = (Axis(2, "row"), Axis(2, "col"))
-        a = _named(data, *axes)
+        a = array(data, axes)
 
         root = sqrtm(a)
         polar_result = polar(a)
@@ -400,14 +393,14 @@ class TestMatrixFunctions:
 
     def test_hessenberg_rejects_q_axes_when_not_computed(self):
         with pytest.raises(ValueError, match="calc_q=False"):
-            hessenberg(jnp.eye(2), q_axes=(Axis(2), Axis(2)))
+            hessenberg(identity({"r": 2, "c": 2}), q_axes=(Axis(2), Axis(2)))
 
 
 class TestCrossAndTransformValidation:
     def test_cross_matches_jax_and_keeps_vector_axis(self):
         vector, batch = Axis(3, "vector"), Axis(2, "batch")
-        left = _named(jnp.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]), batch, vector)
-        right = _named(jnp.array([0.0, 0.0, 1.0]), vector)
+        left = array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], (batch, vector))
+        right = array([0.0, 0.0, 1.0], vector)
 
         result = cross(left, right, axis="vector")
 
@@ -415,16 +408,16 @@ class TestCrossAndTransformValidation:
         _assert_close(result.array, jnp.linalg.cross(left.array, jnp.broadcast_to(right.array, (2, 3))))
 
     def test_non_square_matrix_operations_reject_ambiguous_matrix_axes(self):
-        a = _named(jnp.ones((2, 3)), Axis(2, "row"), Axis(3, "col"))
+        a = ones((Axis(2, "row"), Axis(3, "col")))
         with pytest.raises(ValueError, match="at least 2 dimensions"):
-            matrix_norm(_named(jnp.ones(3), Axis(3, "vector")))
+            matrix_norm(ones(Axis(3, "vector")))
         with pytest.raises(ValueError, match="same axis"):
             matrix_transpose(a, matrix_axes=("row", "row"))
 
     def test_jitted_solve_preserves_named_axes(self):
         row, col = Axis(2, "row"), Axis(2, "col")
-        a = _named(jnp.array([[3.0, 1.0], [1.0, 2.0]]), row, col)
-        b = _named(jnp.array([1.0, 4.0]), row)
+        a = array([[3.0, 1.0], [1.0, 2.0]], (row, col))
+        b = array([1.0, 4.0], row)
 
         result = jax.jit(lambda x, y: solve(x, y))(a, b)
 

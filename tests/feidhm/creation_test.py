@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax._src.axis import Axis
+from ainmax import Axis, axis_sizes, sharding
 from ainmax._src.feidhm.constructors import array
 from ainmax._src.feidhm.creation import (
     arange,
@@ -24,24 +24,18 @@ from ainmax._src.feidhm.creation import (
     zeros,
     zeros_like,
 )
-from ainmax._src.sharding.partition import PM
+from ainmax.feidhm import reshape
 from hypothesis import given, strategies as st
-from jax.sharding import SingleDeviceSharding
+from jax.sharding import is_single_device_sharding
 from strategies import disjoint_named_axis_tuples, named_array_and_axis_pair, named_arrays
-
-
-def assert_named(res, axes, expected=None):
-    assert res.axes == tuple(axes)
-    assert res.array.shape == tuple(ax.size for ax in axes)
-    if expected is not None:
-        np.testing.assert_array_equal(res.array, expected)
+from util import assert_named
 
 
 class TestZeros:
     def test_shape_and_axes(self, x4, y8):
         got = zeros({"x": 4, "y": 8})
         assert got.axes == (x4, y8)
-        assert got.array.shape == (4, 8)
+        assert got.shape == (4, 8)
         assert jnp.all(got.array == 0)
 
     def test_single_axis_not_wrapped_in_a_sequence(self, x4):
@@ -54,7 +48,7 @@ class TestZeros:
 
     def test_default_dtype_matches_jnp(self, x4):
         got = zeros(x4)
-        assert got.array.dtype == jnp.zeros((4,)).dtype
+        assert got.dtype == jnp.zeros((4,)).dtype
 
 
 class TestOnes:
@@ -81,7 +75,7 @@ class TestFull:
         assert jnp.array_equal(got.array, jnp.full((4, 8), 3.5))
 
     def test_fills_with_named_array_scalar(self, x4):
-        fill = array(jnp.array(9.0), ())
+        fill = array(9.0, ())
         got = full(x4, fill)
         assert jnp.array_equal(got.array, jnp.full((4,), 9.0))
 
@@ -101,7 +95,7 @@ LIKE_FUNCTION_IDS = ["zeros_like", "ones_like", "empty_like"]
 class TestLikeFunctions:
     @pytest.mark.parametrize("fn,expected_fill", LIKE_FUNCTIONS, ids=LIKE_FUNCTION_IDS)
     def test_shape_and_axes_match_source(self, fn, expected_fill, x4, y8):
-        a = array(jnp.arange(32.0).reshape(4, 8), (x4, y8))
+        a = reshape(arange(Axis(32), dtype=jnp.float32), (x4, y8))
         got = fn(a)
         assert got.axes == a.axes
         assert jnp.array_equal(got.array, jnp.full((4, 8), expected_fill))
@@ -114,7 +108,7 @@ class TestLikeFunctions:
 
     @pytest.mark.parametrize("fn,_expected_fill", LIKE_FUNCTIONS, ids=LIKE_FUNCTION_IDS)
     def test_dtype_defaults_to_source_array_dtype(self, fn, _expected_fill, x4):
-        a = array(jnp.arange(4, dtype=jnp.int32), (x4,))
+        a = arange(x4, dtype=jnp.int32)
         got = fn(a)
         assert got.dtype == jnp.int32
 
@@ -132,7 +126,7 @@ class TestFullLike:
         assert got.axes == (z16,)
 
     def test_dtype_defaults_to_source_array_dtype(self, x4):
-        a = array(jnp.arange(4, dtype=jnp.int32), (x4,))
+        a = arange(x4, dtype=jnp.int32)
         got = full_like(a, 5)
         assert got.dtype == jnp.int32
 
@@ -168,7 +162,7 @@ class TestIota:
 
     def test_default_dtype_matches_canonicalized_none(self, x4):
         got = iota(x4)
-        assert got.array.dtype == jax.dtypes.canonicalize_dtype(None)
+        assert got.dtype == jax.dtypes.canonicalize_dtype(None)
 
 
 class TestArange:
@@ -184,11 +178,11 @@ class TestArange:
 
     def test_dtype_inferred_as_floating_from_float_start_and_step(self, x4):
         got = arange(x4, start=1.0, step=0.5)
-        assert jnp.issubdtype(got.array.dtype, jnp.floating)
+        assert jnp.issubdtype(got.dtype, jnp.floating)
 
     def test_dtype_inferred_as_integer_from_int_start_and_step(self, x4):
         got = arange(x4, start=1, step=2)
-        assert jnp.issubdtype(got.array.dtype, jnp.integer)
+        assert jnp.issubdtype(got.dtype, jnp.integer)
 
     def test_complex_start_raises(self, x4):
         with pytest.raises(ValueError, match="complex"):
@@ -204,20 +198,20 @@ class TestCreationProperties:
     def test_zeros_axes_and_shape_match_spec(self, axes):
         got = zeros(axes)
         assert got.axes == axes
-        assert got.array.shape == tuple(ax.size for ax in axes)
+        assert got.shape == axis_sizes(axes)
         assert jnp.all(got.array == 0)
 
     @given(disjoint_named_axis_tuples(min_size=1, max_size=3))
     def test_full_matches_jnp_full(self, axes):
         got = full(axes, 3.5)
-        want = jnp.full(tuple(ax.size for ax in axes), 3.5)
+        want = jnp.full(axis_sizes(axes), 3.5)
         assert got.axes == axes
         assert jnp.array_equal(got.array, want)
 
 
 class TestOutSharding:
     def test_zeros_respects_out_sharding_inside_a_mesh(self, mesh_1d):
-        pm = PM({"batch": "x"})
+        pm = sharding.PM({"batch": "x"})
         with jax.set_mesh(mesh_1d):
             got = zeros({"batch": 8}, out_sharding=pm)
         assert got.axes == (Axis(8, "batch"),)
@@ -231,7 +225,7 @@ _T = Axis(5, "t")
 
 
 def _proto():
-    return array(jnp.arange(32.0).reshape(4, 8), (_X, _Y))
+    return reshape(arange(Axis(32), dtype=jnp.float32), (_X, _Y))
 
 
 # (factory(device) -> NamedArray, expected fill value; ``None`` where the contents are unspecified)
@@ -269,7 +263,7 @@ class TestDeviceKwarg:
     @pytest.mark.parametrize("factory", PLACEMENT_FACTORIES)
     def test_accepts_a_single_device_sharding(self, factory):
         device = jax.devices()[0]
-        assert factory(SingleDeviceSharding(device)).array.devices() == {device}
+        assert is_single_device_sharding(factory(device).array.sharding)
 
     @pytest.mark.parametrize("factory", PLACEMENT_FACTORIES)
     def test_none_places_on_the_default_device(self, factory):
@@ -279,8 +273,8 @@ class TestDeviceKwarg:
     def test_device_does_not_change_axes_or_dtype(self, factory):
         got, default = factory(jax.devices()[0]), factory(None)
         assert got.axes == default.axes
-        assert got.array.shape == default.array.shape
-        assert got.array.dtype == default.array.dtype
+        assert got.shape == default.shape
+        assert got.dtype == default.dtype
 
     @pytest.mark.parametrize("factory,fill", FILLED_FACTORIES)
     def test_fill_values_are_unchanged_by_device(self, factory, fill):
@@ -293,7 +287,7 @@ class TestDeviceKwarg:
     def test_device_combines_with_dtype(self, factory):
         device = jax.devices()[0]
         got = factory(device)
-        assert got.array.dtype == jnp.int32
+        assert got.dtype == jnp.int32
         assert got.array.devices() == {device}
 
     @pytest.mark.parametrize("fn", [zeros_like, ones_like, empty_like])
@@ -318,7 +312,7 @@ class TestDeviceAndOutShardingAreExclusive:
     def test_both_set_raises(self, factory, mesh_1d):
         with jax.set_mesh(mesh_1d):
             with pytest.raises(ValueError, match="device"):
-                factory(device=jax.devices()[0], out_sharding=PM({"batch": "x"}))
+                factory(device=jax.devices()[0], out_sharding=sharding.PM({"batch": "x"}))
 
 
 @needs_two_devices
@@ -359,7 +353,7 @@ class TestLinspace:
         np.testing.assert_allclose(res.array, jnp.array([0.0, 0.25, 0.5, 0.75]))
 
     def test_dtype(self):
-        assert linspace(0.0, 1.0, Axis(4, "t"), dtype=jnp.float16).array.dtype == jnp.float16
+        assert linspace(0.0, 1.0, Axis(4, "t"), dtype=jnp.float16).dtype == jnp.float16
 
     def test_retstep(self):
         res, step = linspace(0.0, 1.0, Axis(5, "t"), retstep=True)
@@ -374,11 +368,11 @@ class TestLinspace:
         np.testing.assert_allclose(res.array, jnp.linspace(jnp.zeros(3), 1.0, 5))
 
     def test_start_and_stop_with_different_axes_broadcast(self):
-        s = jnp.arange(3.0)
-        e = jnp.arange(4.0) + 10
-        res = linspace(array(s, (Axis(3, "x"),)), array(e, (Axis(4, "y"),)), Axis(5, "t"))
+        s = arange(Axis(3, "x"), dtype=jnp.float32)
+        e = arange(Axis(4, "y"), start=10, dtype=jnp.float32)
+        res = linspace(s, e, Axis(5, "t"))
         assert res.axes == (Axis(5, "t"), Axis(3, "x"), Axis(4, "y"))
-        np.testing.assert_allclose(res.array, jnp.linspace(s[:, None], e[None, :], 5))
+        np.testing.assert_allclose(res.array, jnp.linspace(s.array[:, None], e.array[None, :], 5))
 
     def test_retstep_has_broadcast_axes(self):
         start = zeros(Axis(3, "x"))
@@ -442,7 +436,7 @@ class TestGeomspace:
         np.testing.assert_allclose(res.array, jnp.geomspace(1.0, 100.0, 2, endpoint=False), rtol=1e-5)
 
     def test_array_inputs(self):
-        start = array(jnp.array([1.0, 2.0]), (Axis(2, "x"),))
+        start = array([1.0, 2.0], (Axis(2, "x"),))
         res = geomspace(start, 64.0, Axis(4, "t"))
         assert res.axes == (Axis(4, "t"), Axis(2, "x"))
         np.testing.assert_allclose(res.array, jnp.geomspace(jnp.array([1.0, 2.0]), 64.0, 4), rtol=1e-5)
@@ -464,7 +458,7 @@ class TestDelta:
             assert delta({"x": 2, "y": 2}, ("x", "y")).dtype == expected
 
     def test_explicit_dtype(self):
-        assert delta({"x": 2, "y": 2}, ("x", "y"), dtype=jnp.int32).array.dtype == jnp.int32
+        assert delta({"x": 2, "y": 2}, ("x", "y"), dtype=jnp.int32).dtype == jnp.int32
 
     def test_three_axes_is_true_only_on_the_triple_diagonal(self):
         res = delta({"x": 3, "y": 3, "z": 3}, ("x", "y", "z"))
@@ -517,7 +511,7 @@ class TestIdentity:
         np.testing.assert_array_equal(res.array, jnp.broadcast_to(jnp.eye(3)[:, None, :], (3, 2, 3)))
 
     def test_dtype(self):
-        assert identity({"x": 2, "y": 2}, dtype=jnp.int32).array.dtype == jnp.int32
+        assert identity({"x": 2, "y": 2}, dtype=jnp.int32).dtype == jnp.int32
 
     def test_non_square_raises(self):
         with pytest.raises(ValueError, match="square"):
@@ -550,7 +544,7 @@ class TestTriuTrilTri:
         np.testing.assert_array_equal(triu(square, "w", "x").array, tril(square, "x", "w").array)
 
     def test_batch_axes_are_masked_independently(self):
-        a = array(jnp.arange(18.0).reshape(2, 3, 3) + 1, (Axis(2, "b"), Axis(3, "x"), Axis(3, "w")))
+        a = reshape(arange(Axis(18), dtype=jnp.float32), (Axis(2, "b"), Axis(3, "x"), Axis(3, "w"))) + 1
         np.testing.assert_array_equal(tril(a, "x", "w").array, jnp.tril(a.array))
 
     def test_non_square_axes(self, mat):
@@ -560,7 +554,7 @@ class TestTriuTrilTri:
     def test_axes_and_dtype_are_preserved(self, square, fn):
         res = fn(square, "x", "w")
         assert res.axes == square.axes
-        assert res.array.dtype == square.array.dtype
+        assert res.dtype == square.dtype
 
     @pytest.mark.parametrize("fn", [triu, tril])
     def test_idempotent(self, square, fn):
@@ -573,7 +567,7 @@ class TestTriuTrilTri:
             fn(square, "x", "x")
 
     def test_tri_dtype(self):
-        assert tri({"x": 3, "w": 3}, ("x", "w"), dtype=jnp.int32).array.dtype == jnp.int32
+        assert tri({"x": 3, "w": 3}, ("x", "w"), dtype=jnp.int32).dtype == jnp.int32
 
     @given(named_array_and_axis_pair())
     def test_triu_plus_strict_tril_reassembles_the_array(self, arr_axes):
