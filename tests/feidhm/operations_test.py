@@ -565,7 +565,7 @@ class TestPad:
 
     def test_bad_tuple_length_raises(self, mat):
         with pytest.raises(ValueError, match=r"\(before, after\)"):
-            pad(mat, (1, 2, 3))
+            pad(mat, (1, 2, 3))  # ty: ignore[invalid-argument-type]
 
     def test_unknown_axis_key_raises(self, mat):
         with pytest.raises(ValueError):
@@ -771,7 +771,7 @@ class TestTile:
     def test_scalar_float_reps_raise(self, mat):
         # currently a TypeError from `tuple(1.5)` rather than the friendlier ValueError used for other bad reps
         with pytest.raises((TypeError, ValueError)):
-            tile(mat, 1.5)
+            tile(mat, 1.5)  # ty: ignore[invalid-argument-type]
 
     def test_unknown_key_raises(self, mat):
         with pytest.raises(ValueError, match="not found"):

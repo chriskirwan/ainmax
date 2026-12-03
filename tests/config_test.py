@@ -88,9 +88,9 @@ def test_unknown_option_raises():
 
 def test_bool_validation():
     with pytest.raises(TypeError):
-        ainmax.config.short_arrays = 1
+        ainmax.config.short_arrays = 1  # ty: ignore[invalid-assignment]
     with pytest.raises(TypeError):
-        with ainmax.short_arrays("yes"):
+        with ainmax.short_arrays("yes"):  # ty: ignore[invalid-argument-type]
             pass
 
 

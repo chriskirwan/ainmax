@@ -166,7 +166,7 @@ class TestUnsupportedOperators:
         b = ones(x4)
 
         with pytest.raises(TypeError, match="matrix multiplication"):
-            a @ b
+            a @ b  # ty: ignore[unsupported-operator]
 
     def test_rmatmul_raises_type_error(self, x4):
         # Called directly rather than via `bare_array @ a`: whether the
@@ -176,7 +176,7 @@ class TestUnsupportedOperators:
         # this module is `_unimplemented_matmul` itself.
         a = ones(x4)
         with pytest.raises(TypeError, match="matrix multiplication"):
-            a.__rmatmul__(jnp.ones((4,)))
+            a.__rmatmul__(jnp.ones((4,)))  # ty: ignore[missing-attribute]
 
     def test_setitem_raises_type_error(self, x4):
         a = ones(x4)

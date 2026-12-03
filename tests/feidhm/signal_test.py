@@ -170,7 +170,14 @@ class TestSpectralAnalysis:
             x, y, fs=2.0, nperseg=4, noverlap=2, nfft=8, detrend=False, axis="time", freq_axis=freq_axis
         )
         expected_freqs, expected = jsignal.csd(
-            x.array, y.array, fs=2.0, nperseg=4, noverlap=2, nfft=8, detrend=False, axis=0
+            x.array,
+            y.array,
+            fs=2.0,
+            nperseg=4,
+            noverlap=2,
+            nfft=8,
+            detrend=False,
+            axis=0,  # ty: ignore[invalid-argument-type]
         )
 
         assert freqs.axes == (freq_axis,)
@@ -185,7 +192,7 @@ class TestSpectralAnalysis:
         freqs, result = welch(
             x, fs=2.0, nperseg=4, noverlap=2, nfft=8, detrend=False, axis="time", freq_axis=freq_axis
         )
-        expected_freqs, expected = jsignal.welch(x.array, fs=2.0, nperseg=4, noverlap=2, nfft=8, detrend=False, axis=0)
+        expected_freqs, expected = jsignal.welch(x.array, fs=2.0, nperseg=4, noverlap=2, nfft=8, detrend=False, axis=0)  # ty: ignore[invalid-argument-type]
 
         assert freqs.axes == (freq_axis,)
         assert result.axes == (freq_axis,)
