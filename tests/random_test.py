@@ -626,7 +626,7 @@ class TestOutSharding:
     def test_scalar_draw_inside_an_explicit_mesh_is_replicated(self, key, mesh_1d):
         with jax.set_mesh(mesh_1d):
             got = axrandom.normal(key, ())
-        assert spec_of(got) == P(None)
+        assert spec_of(got) == P()
 
     def test_parametric_sampler_with_sharded_parameter_axis(self, key, mesh_1d):
         x = Axis(2 * mesh_1d.size, "x")
