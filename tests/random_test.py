@@ -949,7 +949,7 @@ class TestChoice:
 
     def test_probabilities_must_be_named(self, key, table):
         with pytest.raises(TypeError, match="choice requires"):
-            axrandom.choice(key, table, (Axis(2, "s"),), axis="x", p=[0.25] * 4)
+            axrandom.choice(key, table, (Axis(2, "s"),), axis="x", p=[0.25] * 4)  # ty: ignore[invalid-argument-type]
 
     def test_scalar_population_raises_a_clear_error(self, key):
         with pytest.raises(ValueError, match="choice requires an input with at least one axis"):
@@ -1176,11 +1176,11 @@ class TestMatrixSamplerSharding:
             got = axrandom.orthogonal(key, axes, ("a", "b"), out_sharding=PM({"x": "x"}))
         assert got.array.sharding.spec == P(None, "x", None)
 
-    # def test_sharding_does_not_change_the_values(self, key, mesh_1d):
-    #     axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
-    #     with jax.set_mesh(mesh_1d):
-    #         sharded = axrandom.special_unitary(key, axes, ("a", "b"), out_sharding=P(None, "x", None))
-    #     np.testing.assert_allclose(sharded.array, axrandom.special_unitary(key, axes, ("a", "b")).array, atol=1e-6)
+    def test_sharding_does_not_change_the_values(self, key, mesh_1d):
+        axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
+        with jax.set_mesh(mesh_1d):
+            sharded = axrandom.uniform(key, axes, out_sharding=P(None, "x", None))
+        np.testing.assert_allclose(sharded.array, axrandom.uniform(key, axes).array, atol=1e-6)
 
 
 # ----------------------------------------------------------------------------------------------------

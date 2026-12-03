@@ -137,7 +137,7 @@ class TestPolyfit:
         with pytest.raises(ValueError, match="same number"):
             polyfit(self.xn(), array(self.y[:5], Axis(5)), 2)
         with pytest.raises(ValueError, match="cov"):
-            polyfit(self.xn(), array(self.y, Axis(8)), 2, cov="bad")
+            polyfit(self.xn(), array(self.y, Axis(8)), 2, cov="bad")  # ty: ignore[no-matching-overload]
 
     def test_jit(self):
         f = jax.jit(lambda x, y: polyfit(x, y, 3))
