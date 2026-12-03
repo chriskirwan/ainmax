@@ -174,16 +174,12 @@ def resolve_new_axis(spec: AxisLike | None, size: int, fn_name: str, param: str)
     """
     if spec is None:
         return Axis(size)
-    if isinstance(spec, str):
+    elif isinstance(spec, str):
         return Axis(size, spec)
-    if isinstance(spec, Axis):
+    else:
         if spec.size != size:
             raise ValueError(f"{fn_name}: `{param}` has size {spec.size} but the result axis has size {size}")
         return spec
-    raise TypeError(
-        f"{fn_name}: `{param}` must be None, a str or an Axis, got {type(spec).__name__}. "
-        "Integer selectors cannot name a new axis."
-    )
 
 
 def promote_dtypes_inexact(*args: NamedArrayLike) -> list[NamedArray]:

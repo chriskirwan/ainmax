@@ -6,7 +6,7 @@ import jax.numpy as jnp
 from jax.lax import dot as lax_dot, PrecisionLike
 from jax.typing import DTypeLike
 
-from ainmax._src.axis import Axis, AxisSelector
+from ainmax._src.axis import Axis, AxisSelection, AxisSelector
 from ainmax._src.axis_util import (
     axis_indices,
     axis_names,
@@ -231,7 +231,7 @@ def _infer_batch_axes(
 def vecdot(
     lhs: NamedArrayLike,
     rhs: NamedArrayLike,
-    axis: AxisSelector,
+    axis: AxisSelection,
     precision: PrecisionLike = None,
     preferred_element_type: DTypeLike | None = None,
     *,
@@ -244,11 +244,16 @@ def vecdot(
     else:
         lhs_axis = rhs_axis = axis
 
-    lhs_idx = axis_indices(lhs.axes, (lhs_axis,))[0]
-    rhs_idx = axis_indices(rhs.axes, (rhs_axis,))[0]
+    lhs_idx = axis_indices(lhs.axes, lhs_axis)[0]
+    rhs_idx = axis_indices(rhs.axes, rhs_axis)[0]
     lhs_batch_idx, rhs_batch_idx = _infer_batch_axes(lhs, rhs, lhs_exclude=lhs_idx, rhs_exclude=rhs_idx)
 
-    contraction_spec = TensorContraction((lhs_axis,), (rhs_axis,), lhs_batch_idx, rhs_batch_idx)
+    contraction_spec = TensorContraction(
+        axis_selection_to_tuple(lhs_axis),
+        axis_selection_to_tuple(rhs_axis),
+        lhs_batch_idx,
+        rhs_batch_idx,
+    )
     return _dot(lhs, rhs, contraction_spec, precision, preferred_element_type, out_sharding=out_sharding)
 
 
