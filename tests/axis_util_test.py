@@ -112,15 +112,15 @@ class TestCheckUniqueAxisNames:
 
     def test_non_iterable_scalar_raises_type_error(self):
         with pytest.raises(TypeError):
-            check_unique_axis_names(5)
+            check_unique_axis_names(5)  # ty: ignore[invalid-argument-type]
 
     def test_non_axislike_element_raises_type_error_naming_its_index(self, x4):
         with pytest.raises(TypeError, match="index 1"):
-            check_unique_axis_names([x4, 5])
+            check_unique_axis_names([x4, 5])  # ty: ignore[invalid-argument-type]
 
     def test_bytes_input_raises_type_error(self):
         with pytest.raises(TypeError):
-            check_unique_axis_names(b"ab")
+            check_unique_axis_names(b"ab")  # ty: ignore[invalid-argument-type]
 
 
 class TestCheckUniqueAxisNamesProperties:
@@ -255,11 +255,11 @@ class TestAxisNormalization:
 
     def test_spec_generator_consumed_into_tuple(self):
         gen = (n for n in ("a", "b"))
-        assert axis_spec_to_tuple(gen) == ("a", "b")
+        assert axis_spec_to_tuple(gen) == ("a", "b")  # ty: ignore[invalid-argument-type]
 
     def test_shape_non_axis_member_raises_type_error(self):
         with pytest.raises(TypeError):
-            axis_shape_to_tuple(["not_an_axis"])
+            axis_shape_to_tuple(["not_an_axis"])  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

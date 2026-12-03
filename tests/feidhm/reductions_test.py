@@ -238,12 +238,12 @@ class TestReductionErrorHandling:
     def test_nanargmax_multiple_axes_raises_single_axis_only(self):
         x = _make_named()
         with pytest.raises(ValueError, match="single axis"):
-            reductions.nanargmax(x, axis=["batch", "y"])
+            reductions.nanargmax(x, axis=["batch", "y"])  # ty: ignore[invalid-argument-type]
 
     def test_nanargmin_multiple_axes_raises_single_axis_only(self):
         x = _make_named()
         with pytest.raises(ValueError, match="single axis"):
-            reductions.nanargmin(x, axis=["batch", "y"])
+            reductions.nanargmin(x, axis=["batch", "y"])  # ty: ignore[invalid-argument-type]
 
 
 class TestWrapReductionCallRejectsNonNamedArrayPytrees:
@@ -257,7 +257,7 @@ class TestWrapReductionCallRejectsNonNamedArrayPytrees:
         tree = {"a": x, "b": x}
 
         with pytest.raises(TypeError, match="NamedArray"):
-            reductions.sum(tree, axis="x")
+            reductions.sum(tree, axis="x")  # ty: ignore[invalid-argument-type]
 
 
 class TestCumulativeOps:

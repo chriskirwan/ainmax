@@ -58,11 +58,11 @@ class TestCanonicalizeSharding:
 
     def test_unsupported_type_raises_type_error_naming_the_caller(self):
         with pytest.raises(TypeError, match="some_fn"):
-            resolve_sharding(("batch",), object(), "some_fn")
+            resolve_sharding(("batch",), object(), "some_fn")  # ty: ignore[no-matching-overload]
 
     def test_unsupported_type_error_names_the_supported_types(self):
         with pytest.raises(TypeError, match="NamedSharding|PartitionSpec|PM"):
-            resolve_sharding(("batch",), 42, "some_fn")
+            resolve_sharding(("batch",), 42, "some_fn")  # ty: ignore[no-matching-overload]
 
     def test_pm_outside_mesh_context_raises(self, monkeypatch):
         mock_mesh = MagicMock()

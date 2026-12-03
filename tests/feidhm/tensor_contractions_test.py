@@ -184,7 +184,7 @@ class TestDot:
     def test_non_namedarray_operand_raises_type_error(self, x4):
         a = _named_rand(0, x4)
         with pytest.raises(TypeError, match="dot"):
-            dot(a, object(), (((), ()), ((), ())))
+            dot(a, object(), (((), ()), ((), ())))  # ty: ignore[invalid-argument-type]
 
     def test_composes_with_outer_jit(self):
         i, j, k = Axis(3, "i"), Axis(4, "j"), Axis(5, "k")
@@ -309,7 +309,7 @@ class TestVecdot:
         a = _named_rand(0, i, j)
         b = _named_rand(1, l)
 
-        res = vecdot(a, b, ("j", "l"))
+        res = vecdot(a, b, ("j", "l"))  # ty: ignore[invalid-argument-type]
 
         assert res.axes == (i,)
         _assert_close(res.array, a.array @ b.array)
@@ -344,7 +344,7 @@ class TestVecdot:
         a = _named_rand(0, x4)
         b = _named_rand(1, y8)
         with pytest.raises(ValueError, match="Contracting axis size mismatch"):
-            vecdot(a, b, ("x", "y"))
+            vecdot(a, b, ("x", "y"))  # ty: ignore[invalid-argument-type]
 
     def test_composes_with_jit(self):
         b_ax, j = Axis(3, "b"), Axis(4, "j")
@@ -390,7 +390,7 @@ class TestMatmul:
         a = _named_rand(0, i, j)
         b = _named_rand(1, j, k)
 
-        res = matmul(a, b, ("j", "j"))
+        res = matmul(a, b, ("j", "j"))  # ty: ignore[invalid-argument-type]
 
         assert res.axes == (i, k)
 
@@ -601,7 +601,7 @@ class TestTrace:
 
     def test_non_namedarray_raises_type_error(self):
         with pytest.raises(TypeError, match="trace"):
-            trace(object())
+            trace(object())  # ty: ignore[invalid-argument-type]
 
     def test_composes_with_jit(self, z16):
         a = _named_rand(0, Axis(4, "i"), Axis(4, "j"), z16)

@@ -735,7 +735,7 @@ def concat(
     return concatenate(arrays, axis, dtype, out_sharding=out_sharding)
 
 
-BlockSpec = NamedArrayLike | Sequence[NamedArrayLike]
+BlockSpec = NamedArrayLike | Sequence[Any]
 
 
 def _block_depth(x: Any) -> int:

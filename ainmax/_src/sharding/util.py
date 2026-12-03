@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, overload
 
 import jax.sharding
 import jax.tree
@@ -13,6 +13,22 @@ from ainmax._src.sharding.partition import PM, ShardingLike
 
 
 PyTree = Any
+
+
+@overload
+def resolve_sharding(axes: AxisSpec, sharding: NamedSharding, fn_name: str) -> NamedSharding: ...
+
+
+@overload
+def resolve_sharding(axes: AxisSpec, sharding: P, fn_name: str) -> P: ...
+
+
+@overload
+def resolve_sharding(axes: AxisSpec, sharding: PM, fn_name: str) -> P: ...
+
+
+@overload
+def resolve_sharding(axes: AxisSpec, sharding: None, fn_name: str) -> None: ...
 
 
 def resolve_sharding(axes: AxisSpec, sharding: ShardingLike | None, fn_name: str) -> NamedSharding | P | None:

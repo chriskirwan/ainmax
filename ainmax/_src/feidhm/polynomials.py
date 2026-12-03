@@ -437,7 +437,7 @@ def polyfit(
         )
 
     if cov:
-        p, c = jnp.polyfit(x.array, y_array, deg, rcond, full=False, w=w_array, cov=cov)  # pyrefly: ignore[bad-argument-type]  # JAX stubs omit 'unscaled'
+        p, c = jnp.polyfit(x.array, y_array, deg, rcond, full=False, w=w_array, cov=cov)  # ty: ignore[invalid-argument-type]
         if c.ndim == 2:
             c_tail: tuple[Axis, ...] = ()
         elif cov == "unscaled":

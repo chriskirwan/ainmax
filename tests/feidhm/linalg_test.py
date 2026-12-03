@@ -217,7 +217,7 @@ class TestCholeskyAndLU:
 
     def test_lu_permute_l_rejects_p_axes(self):
         with pytest.raises(ValueError, match="does not return p"):
-            lu(identity({"r": 2, "c": 2}), p_axes=(Axis(2), Axis(2)), permute_l=True)
+            lu(identity({"r": 2, "c": 2}), p_axes=(Axis(2), Axis(2)), permute_l=True)  # ty: ignore[no-matching-overload]
 
 
 class TestMatrixMetricsAndTransforms:
@@ -323,7 +323,7 @@ class TestLinearSolves:
         assert result.axes == (row,)
         _assert_close(result.array, jsl.solve_triangular(data.T, b.array, lower=False))
         with pytest.raises(ValueError, match="`trans` must be"):
-            solve_triangular(a, b, trans="bad")
+            solve_triangular(a, b, trans="bad")  # ty: ignore[invalid-argument-type]
 
     def test_lstsq_matches_jax_and_reports_rank_and_singular_values(self):
         row, col = Axis(4, "row"), Axis(2, "col")
@@ -393,7 +393,7 @@ class TestMatrixFunctions:
 
     def test_hessenberg_rejects_q_axes_when_not_computed(self):
         with pytest.raises(ValueError, match="calc_q=False"):
-            hessenberg(identity({"r": 2, "c": 2}), q_axes=(Axis(2), Axis(2)))
+            hessenberg(identity({"r": 2, "c": 2}), q_axes=(Axis(2), Axis(2)))  # ty: ignore[invalid-argument-type]
 
 
 class TestCrossAndTransformValidation:
