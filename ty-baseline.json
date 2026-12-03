@@ -17,26 +17,6 @@
         "lineCount": 1
       }
     ],
-    "ainmax/_src/feidhm/signal.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      }
-    ],
     "ainmax/_src/hof.py": [
       {
         "rule": "invalid-explicit-return",
