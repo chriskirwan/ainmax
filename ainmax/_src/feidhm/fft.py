@@ -41,7 +41,7 @@ def _output_axes(
         specs: tuple[AxisLike | None, ...] = tuple(x.axes[i].name for i in indices)
     else:
         # A bare int is not an `AxisSpec`; wrap it so that `resolve_new_axis` reports it clearly.
-        specs = (out_axes,) if isinstance(out_axes, int) else axis_spec_to_tuple(out_axes)
+        specs = axis_spec_to_tuple(out_axes)
         if len(specs) != len(indices):
             raise ValueError(f"{fn}: `{param}` has {len(specs)} entries but {len(indices)} axes are transformed")
 
