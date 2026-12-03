@@ -992,7 +992,7 @@ def matrix_norm(
     ord: str | int | float = "fro",
 ) -> NamedArray:
     a, batch_axes, row, col = canonicalize_matrix_input("matrix_norm", a, matrix_axes, inexact=False)
-    jax_norm = jnp.linalg.matrix_norm(a.array, keepdims=keepdims, ord=ord)  # type: ignore[arg-type]
+    jax_norm = jnp.linalg.matrix_norm(a.array, keepdims=keepdims, ord=ord)  # ty: ignore[invalid-argument-type]
     axes = _keepdims_axes(a.axes, (a.ndim - 2, a.ndim - 1)) if keepdims else batch_axes
     return constructors.array(jax_norm, axes)
 
