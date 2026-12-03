@@ -27,32 +27,6 @@
         "lineCount": 1
       }
     ],
-    "tests/random_test.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 15,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 15,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 15,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 15,
-        "endColumn": 38,
-        "lineCount": 1
-      }
-    ],
     "tests/typing_test.py": [
       {
         "rule": "invalid-argument-type",

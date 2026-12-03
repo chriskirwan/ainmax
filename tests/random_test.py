@@ -26,7 +26,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax import Axis, axis_indices
+from ainmax import Axis, axis_indices, NamedArray
 from ainmax._src import random as axrandom
 from ainmax.feidhm import arange, array, broadcast_to, full, identity, log, ones, transpose, zeros
 from ainmax.sharding import PM
@@ -565,6 +565,13 @@ class TestDistributions:
 # ----------------------------------------------------------------------------------------------------
 
 
+def spec_of(x: NamedArray) -> P:
+    """The PartitionSpec of a sharded result; fails if it isn't a NamedSharding."""
+    sharding = x.array.sharding
+    assert isinstance(sharding, NamedSharding), f"expected NamedSharding, got {type(sharding).__name__}"
+    return sharding.spec
+
+
 class TestResolveShardingsForSamplers:
     def test_none_stays_none_outside_a_mesh(self, x4):
         assert axrandom.resolve_shardings_for_samplers((x4,), None, "t") is None
@@ -601,14 +608,14 @@ class TestOutSharding:
         with jax.set_mesh(mesh_1d):
             got = call_sampler(name, key, axes, params, out_sharding=P("x", None))
         assert_named(got, axes)
-        assert got.array.sharding.spec == P("x", None)
+        assert spec_of(got) == P("x", None)
 
     @pytest.mark.parametrize("make", [lambda mesh: PM({"x": "x"}), lambda mesh: NamedSharding(mesh, P("x", None))])
     def test_pm_and_named_sharding_are_accepted(self, key, mesh_1d, make):
         axes = (Axis(2 * mesh_1d.size, "x"), Axis(3, "y"))
         with jax.set_mesh(mesh_1d):
             got = axrandom.normal(key, axes, out_sharding=make(mesh_1d))
-        assert got.array.sharding.spec == P("x", None)
+        assert spec_of(got) == P("x", None)
 
     def test_sharded_values_equal_unsharded_values(self, key, mesh_1d):
         axes = (Axis(2 * mesh_1d.size, "x"), Axis(3, "y"))
@@ -619,14 +626,14 @@ class TestOutSharding:
     def test_scalar_draw_inside_an_explicit_mesh_is_replicated(self, key, mesh_1d):
         with jax.set_mesh(mesh_1d):
             got = axrandom.normal(key, ())
-        assert got.array.sharding.spec == P()
+        assert spec_of(got) == P()
 
     def test_parametric_sampler_with_sharded_parameter_axis(self, key, mesh_1d):
         x = Axis(2 * mesh_1d.size, "x")
         with jax.set_mesh(mesh_1d):
             rate = arange(x, start=1.0)
             got = axrandom.gamma(key, (x,), rate, out_sharding=P("x"))
-        assert got.array.sharding.spec == P("x")
+        assert spec_of(got) == P("x")
 
     @pytest.mark.parametrize("name,params", SHARDABLE, ids=SHARDABLE_IDS)
     def test_unsupported_out_sharding_error_names_the_sampler(self, key, name, params, x4):
@@ -1174,13 +1181,13 @@ class TestMatrixSamplerSharding:
         axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
         with jax.set_mesh(mesh_1d):
             got = axrandom.orthogonal(key, axes, ("a", "b"), out_sharding=PM({"x": "x"}))
-        assert got.array.sharding.spec == P(None, "x", None)
+        assert spec_of(got) == P(None, "x", None)
 
-    # def test_sharding_does_not_change_the_values(self, key, mesh_1d):
-    #     axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
-    #     with jax.set_mesh(mesh_1d):
-    #         sharded = axrandom.special_unitary(key, axes, ("a", "b"), out_sharding=P(None, "x", None))
-    #     np.testing.assert_allclose(sharded.array, axrandom.special_unitary(key, axes, ("a", "b")).array, atol=1e-6)
+    def test_sharding_does_not_change_the_values(self, key, mesh_1d):
+        axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
+        with jax.set_mesh(mesh_1d):
+            sharded = axrandom.orthogonal(key, axes, ("a", "b"), out_sharding=P(None, "x", None))
+        np.testing.assert_allclose(sharded.array, axrandom.orthogonal(key, axes, ("a", "b")).array, atol=1e-6)
 
 
 # ----------------------------------------------------------------------------------------------------
