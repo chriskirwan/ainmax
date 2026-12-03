@@ -69,3 +69,6 @@ order-by-type = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-ra"]
+
+[tool.ty]
+baseline = "ty-baseline.json"
