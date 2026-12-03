@@ -11,7 +11,7 @@ from ainmax._src.sharding import partition, util
 PyTree = Any
 
 
-def reshard(xs: PyTree, out_shardings: partition.ShardingLike) -> PyTree:
+def reshard(xs: PyTree, out_shardings: PyTree) -> PyTree:
     """Reshard the array leaves of a pytree.
 
     NamedArray leaves use their logical axes to resolve ``PM`` specifications.
@@ -27,7 +27,7 @@ def reshard(xs: PyTree, out_shardings: partition.ShardingLike) -> PyTree:
     return util._map_canonicalized("reshard", xs, out_shardings, jax.reshard)
 
 
-def device_put(x, device=None, *, src=None, may_alias=False, donate=False):
+def device_put(x: PyTree, device=None, *, src=None, may_alias=False, donate=False):
     """Copy array leaves of a pytree to a device or sharding.
 
     This follows :func:`jax.device_put` for individual leaves while preserving
