@@ -2,7 +2,7 @@ import contextlib
 import contextvars
 import os
 from collections.abc import Callable, Generator
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import jax
 
@@ -28,6 +28,12 @@ def _check_bool(value: object) -> bool:
     return value
 
 
+class ContextManagerDecorator[F](contextlib.AbstractContextManager[None], Protocol):
+    """A context manager that can also be used as a decorator (like ``contextlib.ContextDecorator``)."""
+
+    def __call__(self, func: F, /) -> F: ...
+
+
 class ConfigState[T]:
     """One configuration option: readable, settable, and usable as a context manager."""
 
@@ -41,11 +47,11 @@ class ConfigState[T]:
         """Set the process-wide value (the analogue of ``jax.config.update``)."""
         raise NotImplementedError
 
-    def context(self, value: T) -> contextlib.AbstractContextManager[None]:
+    def context(self, value: T) -> ContextManagerDecorator:
         """Temporarily override the option inside a ``with`` block."""
         raise NotImplementedError
 
-    def __call__(self, value: T) -> contextlib.AbstractContextManager[None]:
+    def __call__(self, value: T) -> ContextManagerDecorator:
         return self.context(value)
 
     def __repr__(self) -> str:
@@ -112,8 +118,10 @@ class JaxState[T](ConfigState[T]):
     def set(self, value: T) -> None:
         jax.config.update(self.jax_name, value)
 
-    def context(self, value: T) -> contextlib.AbstractContextManager[Any]:
-        return self._jax_context(value)
+    @contextlib.contextmanager
+    def context(self, value: T) -> Generator[None]:
+        with self._jax_context(value):
+            yield
 
 
 class Config:
