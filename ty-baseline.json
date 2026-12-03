@@ -1,106 +1,6 @@
 {
   "version": 0,
   "files": {
-    "ainmax/_src/array.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 58,
-        "endColumn": 71,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 56,
-        "endColumn": 69,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 15,
-        "endColumn": 58,
-        "lineCount": 1
-      }
-    ],
-    "ainmax/_src/feidhm/fft.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 38,
-        "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
     "ainmax/_src/feidhm/linalg.py": [
       {
         "rule": "invalid-argument-type",
@@ -194,20 +94,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 33,
         "endColumn": 38,
-        "lineCount": 1
-      }
-    ],
-    "tests/feidhm/fft_test.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 22,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 35,
-        "endColumn": 45,
         "lineCount": 1
       }
     ],
