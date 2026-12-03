@@ -20,7 +20,7 @@ class TestPMConstruction:
         assert pm.partition == ("model",)
 
     def test_mapping_is_defensively_copied(self):
-        mapping = {"batch": "data"}
+        mapping: dict = {"batch": "data"}
         pm = PM(mapping)
         mapping["batch"] = "mutated"
         assert pm.get_physical_axis("batch") == "data"

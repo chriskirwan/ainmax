@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from jax import NamedSharding, P
 
@@ -14,7 +14,7 @@ class PM:
     __slots__ = ("_mapping", "_partition")
 
     def __init__(
-        self, mapping: Mapping[LogicalAxis, PhysicalAxis] | None = None, partition: tuple[PhysicalAxis, ...] = ()
+        self, mapping: Mapping[LogicalAxis, PhysicalAxis] | None = None, partition: Sequence[PhysicalAxis] = ()
     ):
         self._mapping = dict(mapping or {})
         self._partition = tuple(partition)
