@@ -185,7 +185,7 @@ short_arrays: Final = LocalState[bool](
     "short_arrays",
     True,
     validate=_check_bool,
-    env="AIMNAX_SHORT_ARRAYS",
+    env="AINMAX_SHORT_ARRAYS",
     parse=parse_bool,
     help="Print NamedArrays with the full array contents (JAX-style) instead of the short `f32[x:8, ?:2]` form.",
 )
