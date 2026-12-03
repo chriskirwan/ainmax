@@ -176,8 +176,8 @@ class TestSpectralAnalysis:
             nperseg=4,
             noverlap=2,
             nfft=8,
-            detrend=False,
-            axis=0,  # ty: ignore[invalid-argument-type]
+            detrend=False,  # ty: ignore[invalid-argument-type]
+            axis=0,
         )
 
         assert freqs.axes == (freq_axis,)

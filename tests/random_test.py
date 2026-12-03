@@ -949,7 +949,7 @@ class TestChoice:
 
     def test_probabilities_must_be_named(self, key, table):
         with pytest.raises(TypeError, match="choice requires"):
-            axrandom.choice(key, table, (Axis(2, "s"),), axis="x", p=[0.25] * 4)
+            axrandom.choice(key, table, (Axis(2, "s"),), axis="x", p=[0.25] * 4)  # ty: ignore[invalid-argument-type]
 
     def test_scalar_population_raises_a_clear_error(self, key):
         with pytest.raises(ValueError, match="choice requires an input with at least one axis"):
