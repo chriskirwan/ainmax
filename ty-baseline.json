@@ -1,14 +1,6 @@
 {
   "version": 0,
   "files": {
-    "tests/config_test.py": [
-      {
-        "rule": "not-callable",
-        "startColumn": 4,
-        "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
     "tests/feidhm/indexing_test.py": [
       {
         "rule": "invalid-argument-type",
