@@ -626,14 +626,14 @@ class TestOutSharding:
     def test_scalar_draw_inside_an_explicit_mesh_is_replicated(self, key, mesh_1d):
         with jax.set_mesh(mesh_1d):
             got = axrandom.normal(key, ())
-        assert spec_of(got) == P("x", None)
+        assert spec_of(got) == P(None)
 
     def test_parametric_sampler_with_sharded_parameter_axis(self, key, mesh_1d):
         x = Axis(2 * mesh_1d.size, "x")
         with jax.set_mesh(mesh_1d):
             rate = arange(x, start=1.0)
             got = axrandom.gamma(key, (x,), rate, out_sharding=P("x"))
-        assert spec_of(got) == P("x", None)
+        assert spec_of(got) == P("x")
 
     @pytest.mark.parametrize("name,params", SHARDABLE, ids=SHARDABLE_IDS)
     def test_unsupported_out_sharding_error_names_the_sampler(self, key, name, params, x4):
@@ -1181,13 +1181,13 @@ class TestMatrixSamplerSharding:
         axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
         with jax.set_mesh(mesh_1d):
             got = axrandom.orthogonal(key, axes, ("a", "b"), out_sharding=PM({"x": "x"}))
-        assert spec_of(got) == P("x", None)
+        assert spec_of(got) == P(None, "x", None)
 
-    # def test_sharding_does_not_change_the_values(self, key, mesh_1d):
-    #     axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
-    #     with jax.set_mesh(mesh_1d):
-    #         sharded = axrandom.special_unitary(key, axes, ("a", "b"), out_sharding=P(None, "x", None))
-    #     np.testing.assert_allclose(sharded.array, axrandom.special_unitary(key, axes, ("a", "b")).array, atol=1e-6)
+    def test_sharding_does_not_change_the_values(self, key, mesh_1d):
+        axes = (Axis(3, "a"), Axis(2 * mesh_1d.size, "x"), Axis(3, "b"))
+        with jax.set_mesh(mesh_1d):
+            sharded = axrandom.orthogonal(key, axes, ("a", "b"), out_sharding=P(None, "x", None))
+        np.testing.assert_allclose(sharded.array, axrandom.orthogonal(key, axes, ("a", "b")).array, atol=1e-6)
 
 
 # ----------------------------------------------------------------------------------------------------
