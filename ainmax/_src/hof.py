@@ -2,16 +2,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial, wraps
 from math import isqrt
-from typing import Any, cast, Literal
+from typing import Any, Literal, overload, ParamSpec
 
 import jax
 import jax.numpy as jnp
+from jax import Array
 
 from ainmax._src.axis import Axis, AxisSelection
 from ainmax._src.axis_util import axis_index, axis_selection_to_tuple, check_unique_axis_names
 from ainmax._src.feidhm import array, transpose
 from ainmax._src.filters import is_named_array
 from ainmax._src.typing import NamedArray
+
+
+P = ParamSpec("P")
 
 
 def _resolve_positions(leaf: NamedArray, refs) -> tuple[int | None, ...]:
@@ -53,22 +57,59 @@ def _unify_mapped_axes(leaves, all_positions, refs) -> tuple[Axis, ...]:
                 raise ValueError(f"vmap: selector {refs[k]!r} hits differently named axes {cur.name!r}/{ax.name!r}")
             if cur.name is None:
                 mapped[k] = ax
-    missing = [refs[k] for k, m in enumerate(mapped) if m is None]
-    if missing:
-        raise ValueError(f"vmap: no argument has axis {missing}")
-    return tuple(mapped)  # pyrefly: ignore[bad-return]
+
+    result: list[Axis] = []
+    for k, m in enumerate(mapped):
+        if m is None:
+            raise ValueError(f"vmap: no argument has axis {refs[k]!r}")
+        result.append(m)
+    return tuple(result)
 
 
-def vmap[F: Callable](fn: F, in_axes: AxisSelection, out_axes: AxisSelection | None = None) -> F:
+@overload
+def vmap(
+    fn: Callable[P, Array],
+    in_axes: AxisSelection,
+    out_axes: AxisSelection | None = None,
+) -> Callable[P, NamedArray]: ...
+
+
+@overload
+def vmap(
+    fn: Callable[P, NamedArray],
+    in_axes: AxisSelection,
+    out_axes: AxisSelection | None = None,
+) -> Callable[P, NamedArray]: ...
+
+
+@overload
+def vmap(
+    fn: Callable[P, Any],
+    in_axes: AxisSelection,
+    out_axes: AxisSelection | None = None,
+) -> Callable[P, Any]: ...
+
+
+def vmap(fn: Callable[..., Any], in_axes: AxisSelection, out_axes: AxisSelection | None = None) -> Callable[..., Any]:
     """Vectorize `fn` over one or more axes of its `NamedArray` arguments.
 
+    Every array leaf returned by `fn` is wrapped as a `NamedArray` after mapping. Existing `NamedArray` outputs
+    retain their non-mapped axes, with the mapped axes prepended. Plain array outputs receive anonymous axes for
+    their unmapped dimensions. Consequently, this transformation changes the callable's return type: a function
+    returning an `Array` produces a `NamedArray` when vectorized.
+
     Args:
-        fn: function to vectorize. Arguments and outputs may be arbitrary pytrees whose `NamedLike` leaves carry
-            the axes being mapped.
+        fn: function to vectorize. Arguments and outputs may be arbitrary pytrees whose leaves are array-like or
+            `NamedArray` values.
         in_axes: axes to map over, selected by name, `Axis` or position. The first selector becomes the outermost
             mapped axis in the output.
-        out_axes: optional reordering of each `NamedLike` output's axes, applied via `transpose` after mapping.
+        out_axes: optional reordering of each `NamedArray` output's axes, applied via `transpose` after mapping.
             Unlike `jax.vmap`, this is *not* the position at which the mapped axes are inserted.
+
+    Note:
+        The overloads precisely cover single `Array` and `NamedArray` returns. Arbitrary output pytrees fall back
+        to `Any`, because Python's type system cannot currently express a recursive type-level mapping over an
+        arbitrary pytree.
     """
 
     if not callable(fn):
@@ -120,7 +161,7 @@ def vmap[F: Callable](fn: F, in_axes: AxisSelection, out_axes: AxisSelection | N
             )
         return out
 
-    return cast(F, wrapped)
+    return wrapped
 
 
 # scan / fold

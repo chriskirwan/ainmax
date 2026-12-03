@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Literal, TypedDict
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -88,7 +91,7 @@ class TestVmap:
 
     def test_invalid_callable_empty_axes_and_missing_axis_raise(self):
         with pytest.raises(TypeError, match="expected a callable"):
-            vmap(1, "batch")
+            vmap(1, "batch")  # ty: ignore[no-matching-overload]
         with pytest.raises(ValueError, match="at least one axis"):
             vmap(lambda x: x, ())
         with pytest.raises(ValueError, match="no argument has axis"):
@@ -210,7 +213,7 @@ class TestScan:
 
     def test_scan_rejects_bad_callable_axis_and_missing_input_axis(self):
         with pytest.raises(TypeError, match="expected a callable"):
-            scan(1, "time")
+            scan(1, "time")  # ty: ignore[invalid-argument-type]
         with pytest.raises(ValueError, match="exactly one axis"):
             scan(lambda c, x: (c, x), ("time", "batch"))
         with pytest.raises(ValueError, match="no argument has axis"):
@@ -225,6 +228,13 @@ class TestScan:
                 lambda carry, x: (axf.array(carry.array, Axis(2, "other")), x),
                 "time",
             )(initial, xs)
+
+
+class FoldOptions(TypedDict, total=False):
+    remat: bool | Callable[..., bool]
+    block_size: int | Literal["sqrt"] | None
+    reverse: bool
+    unroll: int
 
 
 class TestFold:
@@ -245,7 +255,14 @@ class TestFold:
 
         init = axf.array(1.0, ())
         expected = fold(fn, "time", reverse=True)(init, xs)
-        for kwargs in ({"remat": True}, {"block_size": 2}, {"block_size": "sqrt", "reverse": True}):
+
+        kwargs_list: tuple[FoldOptions, ...] = (
+            {"remat": True},
+            {"block_size": 2},
+            {"block_size": "sqrt", "reverse": True},
+        )
+
+        for kwargs in kwargs_list:
             result = fold(fn, "time", **kwargs)(init, xs)
             reference = fold(fn, "time", reverse=kwargs.get("reverse", False))(init, xs)
             _assert_close(result, reference)
