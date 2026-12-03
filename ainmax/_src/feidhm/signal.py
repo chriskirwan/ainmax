@@ -336,7 +336,7 @@ def csd(
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
-        detrend=detrend,  # pyrefly: ignore[bad-argument-type]
+        detrend=detrend,  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
         scaling=scaling,
         axis=idx,
@@ -382,7 +382,7 @@ def welch(
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
-        detrend=detrend,  # pyrefly: ignore[bad-argument-type]
+        detrend=detrend,  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
         scaling=scaling,
         axis=idx,
@@ -443,7 +443,7 @@ def stft(
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
-        detrend=detrend,  # pyrefly: ignore[bad-argument-type]
+        detrend=detrend,  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
         boundary=boundary,
         padded=padded,

@@ -1,4 +1,5 @@
 import operator as op
+from typing import Any
 
 import equinox as eqx
 import jax.numpy as jnp
@@ -77,7 +78,7 @@ class NamedArrayImpl(NamedArray, eqx.Module):
         """
         indent: int = kwargs.get("indent", 2)
         short_arrays: bool = kwargs.get("short_arrays", True) and config.short_arrays
-        pdoc_kwargs = {"short_arrays": short_arrays, "indent": indent}
+        pdoc_kwargs: dict[str, Any] = {"short_arrays": short_arrays, "indent": indent}
 
         array = self.array
         axes = self.axes
@@ -149,7 +150,7 @@ class NamedArrayImpl(NamedArray, eqx.Module):
         del context  # unused
 
         kwds = {} if copy is None else {"copy": copy}
-        return np.asarray(self.array, dtype=dtype, **kwds)  # pyrefly: ignore[no-matching-overload]
+        return np.asarray(self.array, dtype=dtype, **kwds)  # ty: ignore[no-matching-overload]
 
 
 def _short_dtype(array) -> str:
