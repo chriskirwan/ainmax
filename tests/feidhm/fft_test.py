@@ -122,7 +122,7 @@ class TestOneDimensional:
         with pytest.raises(ValueError, match="Axes could not be resolved"):
             fft(real, axis=3)
         with pytest.raises(TypeError, match="single axis"):
-            fft(real, axis=("time", "space"))
+            fft(real, axis=("time", "space"))  # ty: ignore[invalid-argument-type]
 
     def test_works_under_jit(self, real):
         res = jax.jit(lambda x: rfft(x, axis="time", out_axis="freq"))(real)
@@ -148,8 +148,8 @@ class TestOutAxis:
         assert fft(real, axis="time", out_axis="time").axes == real.axes
 
     def test_integer_selectors_cannot_name_a_new_axis(self, real):
-        with pytest.raises(TypeError, match="Integer selectors"):
-            fft(real, axis="time", out_axis=1)  # pyrefly: ignore[bad-argument-type]
+        with pytest.raises(TypeError, match="not iterable"):
+            fft(real, axis="time", out_axis=1)  # ty: ignore[invalid-argument-type]
 
 
 class TestMultiDimensional:

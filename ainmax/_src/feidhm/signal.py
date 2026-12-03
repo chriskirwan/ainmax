@@ -1,4 +1,5 @@
-from typing import Any, Literal
+import warnings
+from typing import Any, Literal, NamedTuple
 
 import jax.numpy as jnp
 import jax.scipy.signal as jsignal
@@ -7,21 +8,9 @@ from jax.lax import PrecisionLike
 from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisLike, AxisSelector
-from ainmax._src.axis_util import axis_index, axis_names
-from ainmax._src.feidhm import constructors, util
+from ainmax._src.axis_util import axis_indices, axis_names, check_unique_axis_names, replace_axes
+from ainmax._src.feidhm import constructors, creation, fft, indexing, operations, reductions, ufuncs, util
 from ainmax._src.typing import NamedArray, NamedArrayLike
-
-
-# TODO: once a `fft` submodule exists, build `fftconvolve` and the spectral estimators (`csd`, `welch`, `stft`,
-# `istft`) on it instead of wrapping `jax.scipy.signal`.
-
-
-def _signal_axis(name: str, x: NamedArray, axis: AxisSelector) -> int:
-    """Resolve ``axis`` to a position in ``x``."""
-    idx = axis_index(x.axes, axis)
-    if idx is None:
-        raise ValueError(f"{name}: axis {axis!r} not found in {x.axes}")
-    return idx
 
 
 def _align_signals(name: str, a: NamedArray, b: NamedArray) -> tuple[NamedArray, NamedArray]:
@@ -52,16 +41,6 @@ def _merge_names(name: str, a: NamedArray, b: NamedArray) -> tuple[str | None, .
     return tuple(names)
 
 
-def _scalar(name: str, value: NamedArrayLike) -> Any:
-    """The raw array of a scalar argument such as the sampling frequency."""
-    return util.ensure_named(name, value).array
-
-
-def _window_array(window: Any) -> Any:
-    """Windows may be given by name, as a ``(name, *parameters)`` tuple, or as an explicit array."""
-    return window.array if isinstance(window, NamedArray) else window
-
-
 def unwrap(
     p: NamedArrayLike,
     discont: Any = None,
@@ -70,7 +49,7 @@ def unwrap(
 ) -> NamedArray:
     """Unwrap a periodic signal along an axis."""
     named = util.ensure_named("unwrap", p)
-    idx = _signal_axis("unwrap", named, axis)
+    (idx,) = axis_indices(named.axes, axis)
 
     result = jnp.unwrap(
         named.array,
@@ -94,9 +73,6 @@ def _convolve_direct(
     This is `jax.scipy.signal.convolve` with ``method="direct"``, except that ``preferred_element_type`` can be
     passed through (``jax.scipy.signal`` doesn't expose it).
     """
-    if mode not in ("full", "same", "valid"):
-        raise ValueError(f"mode must be one of ['full', 'same', 'valid'], got {mode!r}")
-
     dtype = jnp.result_type(x, kernel)
     if preferred_element_type is None and not jnp.issubdtype(dtype, jnp.inexact):
         # Like `jnp.convolve`: promote to a floating type unless the caller says how to accumulate.
@@ -132,6 +108,55 @@ def _convolve_direct(
 ModeStr = Literal["full", "same", "valid"]
 
 
+def _check_mode(fn: str, mode: str) -> None:
+    if mode not in ("full", "same", "valid"):
+        raise ValueError(f"{fn}: mode must be one of ['full', 'same', 'valid'], got {mode}")
+
+
+def _fftconvolve_arrays(fn: str, a: Any, v: Any, names: tuple[str | None, ...], mode: str) -> NamedArray:
+    """Convolve two arrays with the FFT, pairing their axes by position and naming them ``names``."""
+    _check_mode(fn, mode)
+
+    def named(arr: Any) -> NamedArray:
+        return constructors.array(arr, tuple(Axis(size, n) for size, n in zip(arr.shape, names)))
+
+    a, v = util.promote_dtypes_inexact(named(a), named(v))
+    a_shape, v_shape = a.array.shape, v.array.shape
+    full = tuple(sa + sv - 1 for sa, sv in zip(a_shape, v_shape))
+
+    if mode == "valid":
+        if all(sa >= sv for sa, sv in zip(a_shape, v_shape)):
+            pass
+        elif all(sa <= sv for sa, sv in zip(a_shape, v_shape)):
+            # Convolution commutes, so the smaller input can always play the kernel.
+            a, v = v, a
+            a_shape, v_shape = v_shape, a_shape
+        else:
+            raise ValueError(f"{fn}: for mode 'valid' one input must be at least as large as the other in every axis")
+
+    if all(sa == 1 or sv == 1 for sa, sv in zip(a_shape, v_shape)):
+        # Every axis of one input is trivial, so the convolution is a product.
+        product = a.array * v.array
+        conv = constructors.array(product, tuple(Axis(size, n) for size, n in zip(product.shape, names)))
+    else:
+        positions = tuple(range(len(names)))
+        forward, inverse = (fft.fftn, fft.ifftn) if operations.iscomplexobj(a) else (fft.rfftn, fft.irfftn)
+        spectrum_a = forward(a, s=full, axes=positions)
+        spectrum_v = forward(v, s=full, axes=positions)
+        # Both spectra have the same axes by construction, so the product is elementwise.
+        product = constructors.array(spectrum_a.array * spectrum_v.array, spectrum_a.axes)
+        conv = inverse(product, s=full, axes=positions)
+
+    if mode == "full":
+        return conv
+
+    out_shape = a_shape if mode == "same" else tuple(sa - sv + 1 for sa, sv in zip(a_shape, v_shape))
+    window = {
+        i: slice((size - out) // 2, (size - out) // 2 + out) for i, (size, out) in enumerate(zip(full, out_shape))
+    }
+    return conv[window]
+
+
 def _convolve_named(
     fn: str,
     a: NamedArrayLike,
@@ -144,8 +169,7 @@ def _convolve_named(
     conjugate_flip: bool,
 ) -> NamedArray:
     """Shared implementation of `convolve` and `correlate` (``conjugate_flip=True``)."""
-    if method not in ("auto", "direct", "fft"):
-        raise ValueError(f"{fn}: method must be one of ['auto', 'direct', 'fft'], got {method!r}")
+    _check_mode(fn, mode)
 
     a, v = util.ensure_named(fn, a, v)
     a, v = _align_signals(fn, a, v)
@@ -156,9 +180,9 @@ def _convolve_named(
     if method == "fft":
         if precision is not None or preferred_element_type is not None:
             raise ValueError(f"{fn}: precision and preferred_element_type are not supported with method='fft'")
-        result = jsignal.fftconvolve(a.array, kernel, mode=mode)
-    else:
-        result = _convolve_direct(a.array, kernel, mode, precision, preferred_element_type)
+        return _fftconvolve_arrays(fn, a.array, kernel, names, mode)
+
+    result = _convolve_direct(a.array, kernel, mode, precision, preferred_element_type)
 
     return constructors.array(result, tuple(Axis(size, n) for size, n in zip(result.shape, names)))
 
@@ -233,7 +257,7 @@ def fftconvolve(a: NamedArrayLike, v: NamedArrayLike, mode: ModeStr = "full") ->
     """Convolve two N-dimensional signals with the FFT.
 
     The inputs are paired and named as in `convolve`, and all axes are convolved. To convolve only some axes, map over
-    the others.
+    the others. Real inputs are transformed with `rfftn` / `irfftn` and complex inputs with `fftn` / `ifftn`.
 
     Args:
         a: The first signal.
@@ -247,8 +271,7 @@ def fftconvolve(a: NamedArrayLike, v: NamedArrayLike, mode: ModeStr = "full") ->
     a, v = _align_signals("fftconvolve", a, v)
     names = _merge_names("fftconvolve", a, v)
 
-    result = jsignal.fftconvolve(a.array, v.array, mode=mode)
-    return constructors.array(result, tuple(Axis(size, n) for size, n in zip(result.shape, names)))
+    return _fftconvolve_arrays("fftconvolve", a.array, v.array, names, mode)
 
 
 def detrend(
@@ -269,7 +292,7 @@ def detrend(
         The detrended signal, with the axes of ``data``.
     """
     named = util.ensure_named("detrend", data)
-    idx = _signal_axis("detrend", named, axis)
+    (idx,) = axis_indices(named.axes, axis)
     return constructors.array(jsignal.detrend(named.array, axis=idx, type=type, bp=bp), named.axes)
 
 
@@ -277,6 +300,249 @@ def detrend(
 #
 # In the signal's own units the transforms replace ``axis`` by a frequency axis (in place) and, for `stft`, append a
 # segment axis. The new axes are anonymous unless named through ``freq_axis`` / ``time_axis``.
+#
+# The estimators are built from the named `fft` transforms: the signal is cut into overlapping segments by gathering
+# with a (segment, sample) index, the samples of each segment are windowed, detrended and transformed along their own
+# axis, and the result is averaged (`csd`, `welch`) or kept (`stft`) over the segment axis. `istft` is the transpose:
+# an inverse transform of each segment followed by a scatter-add of the overlapping segments. While they are being
+# processed the segment, sample and frequency axes carry private names that cannot collide with the caller's.
+
+_BOUNDARIES = (None, "even", "odd", "constant", "zeros")
+
+
+def _fresh_name(taken: set[str], base: str) -> str:
+    name = base
+    while name in taken:
+        name = "_" + name
+    return name
+
+
+def _renamed(a: NamedArray, names: tuple[str | None, ...]) -> NamedArray:
+    return constructors.array(a.array, tuple(Axis(ax.size, n) for ax, n in zip(a.axes, names)))
+
+
+def _window_values(
+    fn: str, window: Any, nperseg: int | None, input_length: int | None, dtype: DTypeLike
+) -> tuple[Any, int]:
+    """The window as an array, and the segment length.
+
+    A window given by name or as a ``(name, *parameters)`` tuple is generated at length ``nperseg`` (256 by default,
+    and at most the length of the signal). The default ``"hann"`` is computed directly; other names need `scipy`.
+    A window given as an array fixes the segment length.
+    """
+    if isinstance(window, (str, tuple)):
+        n = 256 if nperseg is None else nperseg
+        if input_length is not None and n > input_length:
+            warnings.warn(f"nperseg={n} is greater than {input_length=}, using nperseg={input_length}")
+            n = input_length
+        if window == "hann":
+            values = jnp.ones(1) if n == 1 else lax.sinpi(jnp.linspace(0, 1, n, endpoint=False)) ** 2
+        else:
+            try:
+                from scipy.signal import get_window
+            except ImportError as err:
+                raise ImportError(f"{fn}: scipy must be available to use {window=}") from err
+            values = get_window(window, n)
+        return jnp.asarray(values, dtype=dtype), n
+
+    values = jnp.asarray(window.array if isinstance(window, NamedArray) else window, dtype=dtype)
+    if values.ndim != 1:
+        raise ValueError(f"{fn}: window must be 1-D")
+    if input_length is not None and input_length < values.size:
+        raise ValueError(f"{fn}: window is longer than input signal")
+    n = values.size if nperseg is None else nperseg
+    if n != values.size:
+        raise ValueError(f"{fn}: value specified for nperseg is different from length of window")
+    return values, n
+
+
+def _segment_index(n_samples: int, nperseg: int, nstep: int, segment: str, sample: str) -> NamedArray:
+    """The positions, along a signal of ``n_samples``, of the samples of each segment."""
+    n_segments = (n_samples - nperseg) // nstep + 1
+    positions = jnp.arange(n_segments)[:, None] * nstep + jnp.arange(nperseg)[None, :]
+    return constructors.array(positions, (Axis(n_segments, segment), Axis(nperseg, sample)))
+
+
+def _odd_extend(fn: str, a: NamedArray, idx: int, n: int) -> NamedArray:
+    """Extend ``a`` at both ends of axis ``idx`` by ``n`` points, by odd (point) reflection about the end points."""
+    size = a.axes[idx].size
+    if n < 1:
+        return a
+    if n > size - 1:
+        raise ValueError(f"{fn}: the extension length n ({n}) is too big; it must not exceed {size - 1}")
+    left_end = a[{idx: slice(0, 1)}]
+    left_ext = operations.flip(a[{idx: slice(1, n + 1)}], idx)
+    right_end = a[{idx: slice(size - 1, size)}]
+    right_ext = operations.flip(a[{idx: slice(size - n - 1, size - 1)}], idx)
+    return operations.concatenate([2 * left_end - left_ext, a, 2 * right_end - right_ext], axis=idx)
+
+
+def _extend(fn: str, a: NamedArray, idx: int, n: int, boundary: str | None) -> NamedArray:
+    if boundary is None:
+        return a
+    if boundary == "odd":
+        return _odd_extend(fn, a, idx, n)
+    mode, kwargs = {
+        "even": ("reflect", {}),
+        "constant": ("edge", {}),
+        "zeros": ("constant", {"constant_values": 0.0}),
+    }[boundary]
+    return operations.pad(a, {idx: (n, n)}, mode=mode, **kwargs)
+
+
+def _median_bias(n: int) -> Any:
+    """The bias of the median of ``n`` periodograms relative to their mean (Allen et al., gr-qc/0509116)."""
+    ii_2 = jnp.arange(2.0, n, 2)
+    return 1 + jnp.sum(1.0 / (ii_2 + 1) - 1.0 / ii_2)
+
+
+class _Spectrum(NamedTuple):
+    freqs: NamedArray
+    times: Any
+    # The axes of the signal, with the signal axis replaced by the segment axis (named `segment`) and then the
+    # frequency axis.
+    spectrum: NamedArray
+    segment: str
+
+
+def _spectral_helper(
+    fn: str,
+    x: NamedArrayLike,
+    y: NamedArrayLike | None,
+    *,
+    fs: NamedArrayLike,
+    window: Any,
+    nperseg: int | None,
+    noverlap: int | None,
+    nfft: int | None,
+    detrend_type: str | bool,
+    return_onesided: bool,
+    scaling: str,
+    axis: AxisSelector,
+    mode: str,
+    boundary: str | None,
+    padded: bool,
+    freq_axis: AxisLike | None,
+) -> _Spectrum:
+    """Windowed, segmented spectra of one signal (``y=None``) or of a pair, as used by `csd` and `stft`."""
+    if boundary not in _BOUNDARIES:
+        raise ValueError(f"{fn}: unknown boundary option {boundary!r}, must be one of {list(_BOUNDARIES)}")
+    if scaling not in ("density", "spectrum"):
+        raise ValueError(f"{fn}: unknown scaling {scaling!r}, must be one of ['density', 'spectrum']")
+    if isinstance(detrend_type, str):
+        if detrend_type not in ("constant", "linear"):
+            raise ValueError(f"{fn}: trend type must be 'linear' or 'constant', got {detrend_type!r}")
+    elif detrend_type:
+        raise ValueError(f"{fn}: unsupported detrend type {detrend_type!r}")
+
+    if y is None:
+        x = util.ensure_named(fn, x)
+    else:
+        x, y = util.ensure_named(fn, x, y)
+
+    (idx,) = axis_indices(x.axes, axis)
+    names = axis_names(x.axes)
+    if y is None:
+        (x,) = util.promote_dtypes_inexact(x)
+    else:
+        y = util.ensure_named(fn, y)
+        x, y = _align_signals(fn, x, y)
+        names = _merge_names(fn, x, y)
+        x, y = util.promote_dtypes_inexact(x, y)
+        y = _renamed(y, names)
+    x = _renamed(x, names)
+
+    fs_value = util.ensure_scalar(fn, fs)
+    result_dtype = jnp.result_type(x.array.dtype, jnp.complex64)
+    freq_dtype = jnp.finfo(result_dtype).dtype
+
+    if nperseg is not None and nperseg < 1:
+        raise ValueError(f"{fn}: nperseg must be a positive integer")
+    win, nperseg_i = _window_values(fn, window, nperseg, x.axes[idx].size, x.array.dtype)
+    noverlap_i = nperseg_i // 2 if noverlap is None else noverlap
+    nfft_i = nperseg_i if nfft is None else nfft
+    if nfft_i < nperseg_i:
+        raise ValueError(f"{fn}: nfft must be greater than or equal to nperseg")
+    if noverlap_i >= nperseg_i:
+        raise ValueError(f"{fn}: noverlap must be less than nperseg")
+    nstep = nperseg_i - noverlap_i
+
+    taken = {n for n in names if n is not None}
+    segment = _fresh_name(taken, "_segment")
+    sample = _fresh_name(taken, "_sample")
+    frequency = _fresh_name(taken, "_frequency")
+    window_axis = constructors.array(win, (Axis(nperseg_i, sample),))
+
+    # Make the signals the same length, extend them at the ends and pad them to a whole number of segments.
+    if y is not None:
+        missing = x.axes[idx].size - y.axes[idx].size
+        if missing > 0:
+            y = operations.pad(y, {idx: (0, missing)})
+        elif missing < 0:
+            x = operations.pad(x, {idx: (0, -missing)})
+    x = _extend(fn, x, idx, nperseg_i // 2, boundary)
+    if y is not None:
+        y = _extend(fn, y, idx, nperseg_i // 2, boundary)
+    if padded:
+        extra = (-(x.axes[idx].size - nperseg_i) % nstep) % nperseg_i
+        if extra:
+            x = operations.pad(x, {idx: (0, extra)})
+            if y is not None:
+                y = operations.pad(y, {idx: (0, extra)})
+    n_samples = x.axes[idx].size
+
+    if scaling == "density":
+        scale = 1.0 / (fs_value * reductions.sum(window_axis * window_axis))
+    else:
+        scale = 1.0 / reductions.sum(window_axis) ** 2
+    if mode == "stft":
+        scale = ufuncs.sqrt(scale)
+
+    onesided = return_onesided
+    if return_onesided and (operations.iscomplexobj(x) or (y is not None and operations.iscomplexobj(y))):
+        warnings.warn("Input data is complex, switching to return_onesided=False")
+        onesided = False
+
+    index = _segment_index(n_samples, nperseg_i, nstep, segment, sample)
+
+    def transform(a: NamedArray) -> NamedArray:
+        frames = indexing.take(a, idx, index)
+        if isinstance(detrend_type, str):
+            frames = detrend(frames, axis=sample, type=detrend_type)
+        frames = frames * window_axis
+        if onesided:
+            return fft.rfft(ufuncs.real(frames), n=nfft_i, axis=sample, out_axis=frequency)
+        return fft.fft(frames, n=nfft_i, axis=sample, out_axis=frequency)
+
+    spectrum = transform(x)
+    if y is not None:
+        spectrum = ufuncs.conj(spectrum) * transform(y)
+    elif mode == "psd":
+        spectrum = ufuncs.conj(spectrum) * spectrum
+    spectrum = spectrum * scale
+
+    n_freqs = nfft_i // 2 + 1 if onesided else nfft_i
+    if onesided and mode == "psd":
+        # Fold the negative frequencies onto the positive ones; the zero and (for even `nfft`) Nyquist bins have no
+        # partner.
+        end = None if nfft_i % 2 else -1
+        weights = jnp.ones(n_freqs, dtype=freq_dtype).at[1:end].set(2)
+        spectrum = spectrum * constructors.array(weights, (Axis(n_freqs, frequency),))
+
+    spectrum = operations.astype(spectrum, result_dtype)
+    if y is None and mode != "stft":
+        # All imaginary parts are zero anyway.
+        spectrum = ufuncs.real(spectrum)
+
+    freq = util.resolve_new_axis(freq_axis, n_freqs, fn, "freq_axis")
+    spectrum = constructors.array(spectrum.array, replace_axes(spectrum.axes, frequency, freq))
+    spacing = constructors.array(1.0 / fs_value.array, ())
+    freqs = (fft.rfftfreq if onesided else fft.fftfreq)(Axis(nfft_i), spacing, dtype=freq_dtype, out_axis=freq)
+
+    times = jnp.arange(nperseg_i / 2, n_samples - nperseg_i / 2 + 1, nstep, dtype=freq_dtype) / fs_value.array
+    if boundary is not None:
+        times = times - (nperseg_i / 2) / fs_value.array
+    return _Spectrum(freqs, times, spectrum, segment)
 
 
 def csd(
@@ -297,12 +563,16 @@ def csd(
 ) -> tuple[NamedArray, NamedArray]:
     """Estimate the cross power spectral density with Welch's method.
 
+    The signal is cut into overlapping segments, each is detrended, windowed and transformed with `fft` / `rfft`, and
+    the cross periodograms are averaged.
+
     Args:
         x: The first signal.
         y: The second signal. If ``None``, the power spectral density of ``x`` is computed. ``x`` and ``y`` are paired
             as in `convolve`, except that axes of size one broadcast.
         fs: The sampling frequency.
-        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``.
+        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``. Names other
+            than ``"hann"`` need `scipy`.
         nperseg: The length of each segment.
         noverlap: The number of points shared by adjacent segments.
         nfft: The FFT length.
@@ -317,36 +587,41 @@ def csd(
         The frequencies, on the frequency axis, and the cross spectral density, which has the axes of ``x`` with
         ``axis`` replaced by the frequency axis.
     """
-    x = util.ensure_named("csd", x)
-    idx = _signal_axis("csd", x, axis)
+    if average not in ("mean", "median"):
+        raise ValueError(f'csd: average must be "median" or "mean", got {average!r}')
 
-    names = axis_names(x.axes)
-    y_array = None
-    if y is not None:
-        y = util.ensure_named("csd", y)
-        x, y = _align_signals("csd", x, y)
-        names = _merge_names("csd", x, y)
-        y_array = y.array
-
-    freqs, result = jsignal.csd(
-        x.array,
-        y_array,
-        fs=_scalar("csd", fs),
-        window=_window_array(window),
+    out = _spectral_helper(
+        "csd",
+        x,
+        y,
+        fs=fs,
+        window=window,
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
         detrend=detrend,  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
         scaling=scaling,
-        axis=idx,
-        average=average,
+        axis=axis,
+        mode="psd",
+        boundary=None,
+        padded=False,
+        freq_axis=freq_axis,
     )
+    spectrum = out.spectrum
 
-    freq = util.resolve_new_axis(freq_axis, freqs.size, "csd", "freq_axis")
-    axes = tuple(Axis(size, n) for size, n in zip(result.shape, names))
-    axes = axes[:idx] + (freq,) + axes[idx + 1 :]
-    return constructors.array(freqs, (freq,)), constructors.array(result, axes)
+    if average == "mean":
+        spectrum = reductions.mean(spectrum, axis=out.segment)
+    else:
+        bias = _median_bias(spectrum.axes[axis_indices(spectrum.axes, out.segment)[0]].size)
+        if operations.iscomplexobj(spectrum):
+            real = reductions.median(ufuncs.real(spectrum), axis=out.segment)
+            imag = reductions.median(ufuncs.imag(spectrum), axis=out.segment)
+            spectrum = real + 1j * imag
+        else:
+            spectrum = reductions.median(spectrum, axis=out.segment)
+        spectrum = spectrum / constructors.array(bias.astype(spectrum.array.dtype), ())
+    return out.freqs, spectrum
 
 
 def welch(
@@ -372,26 +647,21 @@ def welch(
         The frequencies, on the frequency axis, and the power spectral density, which has the axes of ``x`` with
         ``axis`` replaced by the frequency axis.
     """
-    x = util.ensure_named("welch", x)
-    idx = _signal_axis("welch", x, axis)
-
-    freqs, result = jsignal.welch(
-        x.array,
-        fs=_scalar("welch", fs),
-        window=_window_array(window),
+    return csd(
+        x,
+        None,
+        fs=fs,
+        window=window,
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
         detrend=detrend,  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
         scaling=scaling,
-        axis=idx,
+        axis=axis,
         average=average,
+        freq_axis=freq_axis,
     )
-
-    freq = util.resolve_new_axis(freq_axis, freqs.size, "welch", "freq_axis")
-    axes = x.axes[:idx] + (freq,) + x.axes[idx + 1 :]
-    return constructors.array(freqs, (freq,)), constructors.array(result, axes)
 
 
 def stft(
@@ -415,7 +685,8 @@ def stft(
     Args:
         x: The signal.
         fs: The sampling frequency.
-        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``.
+        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``. Names other
+            than ``"hann"`` need `scipy`.
         nperseg: The length of each segment.
         noverlap: The number of points shared by adjacent segments.
         nfft: The FFT length.
@@ -434,34 +705,37 @@ def stft(
         replaced by the frequency axis, followed by the segment axis.
     """
     x = util.ensure_named("stft", x)
-    idx = _signal_axis("stft", x, axis)
+    (idx,) = axis_indices(x.axes, axis)
 
-    freqs, times, result = jsignal.stft(
-        x.array,
-        fs=_scalar("stft", fs),
-        window=_window_array(window),
+    out = _spectral_helper(
+        "stft",
+        x,
+        None,
+        fs=fs,
+        window=window,
         nperseg=nperseg,
         noverlap=noverlap,
         nfft=nfft,
         detrend=detrend,  # ty: ignore[invalid-argument-type]
         return_onesided=return_onesided,
+        scaling="spectrum",
+        axis=idx,
+        mode="stft",
         boundary=boundary,
         padded=padded,
-        axis=idx,
+        freq_axis=freq_axis,
     )
 
-    freq = util.resolve_new_axis(freq_axis, freqs.size, "stft", "freq_axis")
+    spectrum = operations.moveaxis(out.spectrum, out.segment, -1)
     segments = util.resolve_new_axis(
-        time_axis if time_axis is not None else x.axes[idx].name, times.size, "stft", "time_axis"
+        time_axis if time_axis is not None else x.axes[idx].name, spectrum.axes[-1].size, "stft", "time_axis"
     )
-    axes = x.axes[:idx] + (freq,) + x.axes[idx + 1 :] + (segments,)
-    return (
-        constructors.array(freqs, (freq,)),
-        constructors.array(times, (segments,)),
-        constructors.array(result, axes),
-    )
+    axes = spectrum.axes[:-1] + (segments,)
+    check_unique_axis_names(axes)
+    return out.freqs, constructors.array(out.times, (segments,)), constructors.array(spectrum.array, axes)
 
 
+# TODO: remove ignore when NamedIndexUpdateHelper is fixed
 def istft(
     Zxx: NamedArrayLike,
     fs: NamedArrayLike = 1.0,
@@ -476,10 +750,14 @@ def istft(
 ) -> tuple[NamedArray, NamedArray]:
     """Invert a short-time Fourier transform.
 
+    Each segment is inverse transformed with `ifft` / `irfft`, windowed, and the overlapping segments are added and
+    divided by the sum of the squared windows.
+
     Args:
         Zxx: The transform, such as that returned by `stft`.
         fs: The sampling frequency.
-        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``.
+        window: A window name, a ``(name, *parameters)`` tuple, or a window array of length ``nperseg``. Names other
+            than ``"hann"`` need `scipy`.
         nperseg: The length of each segment.
         noverlap: The number of points shared by adjacent segments.
         nfft: The FFT length.
@@ -493,31 +771,74 @@ def istft(
         segment axis, in its position and with its name, now holds the time samples.
     """
     Zxx = util.ensure_named("istft", Zxx)
-    t_idx = _signal_axis("istft", Zxx, time_axis)
-    f_idx = _signal_axis("istft", Zxx, freq_axis)
+    if Zxx.ndim < 2:
+        raise ValueError("istft: input stft must be at least 2d")
+    (t_idx,) = axis_indices(Zxx.axes, time_axis)
+    (f_idx,) = axis_indices(Zxx.axes, freq_axis)
+    if t_idx == f_idx:
+        raise ValueError("istft: time_axis and freq_axis must differ")
 
-    _, signal = jsignal.istft(
-        Zxx.array,
-        fs=_scalar("istft", fs),
-        window=_window_array(window),
-        nperseg=nperseg,
-        noverlap=noverlap,
-        nfft=nfft,
-        input_onesided=input_onesided,
-        boundary=boundary,
-        time_axis=t_idx,
-        freq_axis=f_idx,
-    )
+    n_freqs = Zxx.axes[f_idx].size
+    n_segments = Zxx.axes[t_idx].size
+    n_default = 2 * (n_freqs - 1) if input_onesided else n_freqs
+    nperseg_i = nperseg or n_default
+    if nperseg_i < 1:
+        raise ValueError("istft: nperseg must be a positive integer")
+    if nfft is None:
+        nfft_i = n_default
+        if input_onesided and nperseg_i == n_default + 1:
+            nfft_i += 1  # Odd nperseg, no FFT padding
+    else:
+        nfft_i = nfft
+    if nfft_i < nperseg_i:
+        raise ValueError(f"istft: FFT length ({nfft_i}) must be at least nperseg ({nperseg_i})")
+    noverlap_i = nperseg_i // 2 if noverlap is None else noverlap
+    if noverlap_i >= nperseg_i:
+        raise ValueError("istft: noverlap must be less than nperseg")
+    nstep = nperseg_i - noverlap_i
 
-    # Where the time axis ends up once the frequency axis is gone. `jax.scipy.signal.istft` returns its own time vector
-    # but sizes it by `signal.shape[0]` instead of the time axis, so it is built here.
-    out_idx = t_idx - 1 if f_idx < t_idx else t_idx
     kept = tuple(ax for i, ax in enumerate(Zxx.axes) if i != f_idx)
-    time = Axis(signal.shape[out_idx], kept[out_idx].name)
-    axes = kept[:out_idx] + (time,) + kept[out_idx + 1 :]
+    out_idx = t_idx - 1 if f_idx < t_idx else t_idx
 
-    times = jnp.arange(time.size, dtype=jnp.finfo(signal.dtype).dtype) / _scalar("istft", fs)
-    return constructors.array(times, (time,)), constructors.array(signal, axes)
+    # Give the segment and sample axes private names and put them last: (..., segment, sample).
+    taken = {n for n in axis_names(Zxx.axes) if n is not None}
+    segment = _fresh_name(taken, "_segment")
+    sample = _fresh_name(taken, "_sample")
+    position = _fresh_name(taken, "_position")
+    Zxx = operations.astype(Zxx, jnp.result_type(Zxx.array.dtype, jnp.complex64))
+    Zxx = operations.rename(operations.rename(Zxx, t_idx, segment), f_idx, sample)
+    Zxx = operations.moveaxis(Zxx, (segment, sample), (-2, -1))
+
+    inverse = fft.irfft if input_onesided else fft.ifft
+    frames = inverse(Zxx, n=nfft_i, axis=sample)[{sample: slice(0, nperseg_i)}]
+
+    win, _ = _window_values("istft", window, nperseg_i, None, frames.array.dtype)
+    window_axis = constructors.array(win, (Axis(nperseg_i, sample),))
+    # The `scaling='spectrum'` of `stft` divides by `sum(win)`, which is undone here.
+    frames = frames * constructors.array(jnp.sum(win), ()) * window_axis
+
+    # Overlap-add the segments, and the squared windows to normalize them.
+    length = nstep * (n_segments - 1) + nperseg_i
+    index = _segment_index(length, nperseg_i, nstep, segment, sample)
+    outer = frames.axes[:-2]
+    reconstructed = (
+        creation.zeros((*outer, Axis(length, position)), dtype=frames.array.dtype).at[{position: index}].add(frames)  # ty: ignore[invalid-argument-type]
+    )
+    squares = operations.broadcast_to(window_axis * window_axis, index.axes)
+    norm = creation.zeros((Axis(length, position),), dtype=win.dtype).at[{position: index}].add(squares)  # ty: ignore[invalid-argument-type]
+
+    if boundary:
+        trim = {position: slice(nperseg_i // 2, length - nperseg_i // 2)}
+        reconstructed, norm = reconstructed[trim], norm[trim]
+    reconstructed = reconstructed / operations.where(norm > 1e-10, norm, 1.0)
+
+    # Put the time axis back in the position of the segment axis.
+    reconstructed = operations.moveaxis(reconstructed, position, out_idx)
+    time = Axis(reconstructed.axes[out_idx].size, kept[out_idx].name)
+    axes = kept[:out_idx] + (time,) + kept[out_idx + 1 :]
+    fs_value = util.ensure_scalar("istft", fs)
+    times = jnp.arange(time.size, dtype=jnp.finfo(reconstructed.array.dtype).dtype) / fs_value.array
+    return constructors.array(times, (time,)), constructors.array(reconstructed.array, axes)
 
 
 # Window functions

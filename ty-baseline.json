@@ -93,14 +93,6 @@
         "lineCount": 1
       }
     ],
-    "ainmax/_src/feidhm/fft.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 38,
-        "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
     "ainmax/_src/feidhm/linalg.py": [
       {
         "rule": "invalid-argument-type",
@@ -114,26 +106,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 80,
         "endColumn": 87,
-        "lineCount": 1
-      }
-    ],
-    "ainmax/_src/feidhm/signal.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 23,
         "lineCount": 1
       }
     ],
@@ -194,20 +166,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 33,
         "endColumn": 38,
-        "lineCount": 1
-      }
-    ],
-    "tests/feidhm/fft_test.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 22,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 35,
-        "endColumn": 45,
         "lineCount": 1
       }
     ],
