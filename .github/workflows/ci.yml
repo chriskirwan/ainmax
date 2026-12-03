@@ -32,7 +32,7 @@ jobs:
       - name: Lint
         run: uv run ruff check .
       - name: Typecheck
-        run: uv run pyrefly check
+        run: uv run ty check
   test:
     name: Tests
     runs-on: ubuntu-latest
