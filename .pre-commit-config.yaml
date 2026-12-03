@@ -30,11 +30,7 @@ repos:
   rev: 0.13.10
   hooks:
     - id: uv-lock
-- repo: https://github.com/facebook/pyrefly-pre-commit
-  rev: 1.6.0.dev1
+- repo: https://github.com/astral-sh/ty-pre-commit
+  rev: v1.0.0
   hooks:
-    - id: pyrefly-check
-      name: Pyrefly (type checking)
-      pass_filenames: false
-      language: system
-      stages: [manual]
+    - id: ty

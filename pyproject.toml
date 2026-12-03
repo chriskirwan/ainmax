@@ -33,7 +33,7 @@ dev = [
     "pre-commit>=4.6.2",
     "rich>=15.0.0",
     "ruff>=0.17.3",
-    "pyrefly>=1.4.0",
+    "ty>=1.0.0",
 ]
 docs = [
     "zensical>=0.0.74",
@@ -70,7 +70,5 @@ order-by-type = false
 testpaths = ["tests"]
 addopts = ["-ra"]
 
-[tool.pyrefly]
-project-excludes = [
-    "tests/**"
-]
+[tool.ty]
+baseline = "ty-baseline.json"
