@@ -2,6 +2,7 @@ import re
 import weakref
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import (
     Any,
     ClassVar,
@@ -11,8 +12,7 @@ from typing import (
 )
 
 import numpy as np
-from jaxtyping import ScalarLike
-from jaxtyping._storage import get_shape_memo
+from jaxtyping import ScalarLike, Shaped
 
 from ainmax._src.axis import Axis, validate_axis_name
 from ainmax._src.basearray import NamedArray, NamedArrayLike as NamedArrayLike
@@ -102,11 +102,84 @@ def _parse_string_token(tok: str) -> NamedAxis:
     return NamedAxis(parsed_name, parsed_size)
 
 
+class _AxisGroup(NamedTuple):
+    """A brace group inside an ordered spec: a contiguous block of named axes, in any order."""
+
+    members: tuple[_AxisToken, ...]  # sorted by name so that equal groups compare equal
+
+
+_Segment = _AxisToken | _AxisGroup
+
+
+def _segment_width(seg: _Segment) -> int:
+    return len(seg.members) if isinstance(seg, _AxisGroup) else 1
+
+
+def _flatten(segments: Iterable[_Segment]) -> tuple[_AxisToken, ...]:
+    return tuple(t for seg in segments for t in (seg.members if isinstance(seg, _AxisGroup) else (seg,)))
+
+
+def _fmt_token(token: _AxisToken) -> str:
+    return (token.name if token.name is not None else "_") + (f":{token.size}" if token.size is not None else "")
+
+
+def _fmt_segment(seg: _Segment) -> str:
+    if isinstance(seg, _AxisGroup):
+        return "{" + " ".join(_fmt_token(t) for t in seg.members) + "}"
+    return _fmt_token(seg)
+
+
+def _split_braces(rest: str) -> list[str | list[str]]:
+    """Split a spec into top-level words and ``{...}`` groups (each a list of words)."""
+    items: list[str | list[str]] = []
+    group: list[str] | None = None
+    for word in rest.replace("{", " { ").replace("}", " } ").split():
+        if word == "{":
+            if group is not None:
+                raise ValueError(f"Nested braces are not supported in {rest!r}")
+            group = []
+        elif word == "}":
+            if group is None:
+                raise ValueError(f"Invalid braced axis specification {rest!r}")
+            items.append(group)
+            group = None
+        elif group is not None:
+            group.append(word)
+        else:
+            items.append(word)
+    if group is not None:
+        raise ValueError(f"Invalid braced axis specification {rest!r}")
+    return items
+
+
+def _parse_group_tokens(words: list[str], *, context: str) -> list[NamedAxis]:
+    if "..." in words:
+        raise ValueError("Ellipsis is not meaningful inside a braced axis specification")
+    axes = [_parse_string_token(w) for w in words]
+    if any(a.name is None for a in axes):
+        raise ValueError(f"{context} cannot contain an anonymous axis")
+    return axes
+
+
 class NamedAxisSpec:
-    """Parsed, hashable specification for NamedArray axes supporting strings and NamedAxis objects."""
+    """Parsed, hashable specification for NamedArray axes supporting strings and NamedAxis objects.
+
+    String grammar (whitespace separated)::
+
+        ""                  scalar
+        "..."  / "{...}"    any axes (dtype-only wildcard)
+        "a _ b:4 c:N 3"     ordered, exact (``_`` anonymous, ``:4`` fixed size, ``:N`` symbolic size, ``3`` = ``_:3``)
+        "... a b"           ordered, axes must END with ``a b``
+        "a b ..."           ordered, axes must START with ``a b``
+        "{a b}"             unordered, open: ``a`` and ``b`` present anywhere
+        "x {a b} y"         ordered, where ``{a b}`` is a *contiguous* block holding ``a`` and ``b`` in either order
+        "... {a b}"         braced groups combine with a leading or trailing ``...``
+    """
 
     __slots__ = (
         "tokens",
+        "segments",
+        "width",
         "ordered",
         "leading_extra",
         "trailing_extra",
@@ -123,29 +196,29 @@ class NamedAxisSpec:
                 setattr(self, slot, getattr(spec, slot))
             return
 
-        # Normalize spec input into a raw string representation or handle sequence directly
         if isinstance(spec, str):
             self._raw = spec.strip()
-            tokens, ordered, leading, trailing, wildcard = self._parse_string_spec(spec)
+            segments, ordered, leading, trailing, wildcard = self._parse_string_spec(spec)
         elif isinstance(spec, (tuple, list, set, frozenset)):
             ordered = not isinstance(spec, (set, frozenset))
             named_axes = [NamedAxis.of(x) for x in spec]
             if not ordered and any(axis.name is None for axis in named_axes):
                 raise ValueError("An unordered specification cannot contain an anonymous axis")
             _validate_unique_axis_names(named_axes)
-            tokens = tuple(_AxisToken(a.name, a.size) for a in named_axes)
+            segments = tuple(_AxisToken(a.name, a.size) for a in named_axes)
             leading = trailing = not ordered
             wildcard = False
             self._raw = str(spec)
         else:
-            # Single axis/int/NamedAxis
             single = NamedAxis.of(spec)
-            tokens = (_AxisToken(single.name, single.size),)
+            segments = (_AxisToken(single.name, single.size),)
             ordered = True
             leading = trailing = wildcard = False
             self._raw = str(spec)
 
-        self.tokens = tokens
+        self.segments = segments
+        self.tokens = _flatten(segments)
+        self.width = sum(_segment_width(s) for s in segments)
         self.ordered = ordered
         self.leading_extra = leading
         self.trailing_extra = trailing
@@ -153,7 +226,7 @@ class NamedAxisSpec:
         self._finalize()
 
     @staticmethod
-    def _parse_string_spec(dim_str: str) -> tuple[tuple[_AxisToken, ...], bool, bool, bool, bool]:
+    def _parse_string_spec(dim_str: str) -> tuple[tuple[_Segment, ...], bool, bool, bool, bool]:
         if dim_str.strip() == "...":
             return (), False, True, True, True
         if dim_str == "":
@@ -161,47 +234,51 @@ class NamedAxisSpec:
         if not dim_str.strip():
             return (), False, True, True, False
 
-        rest = dim_str.strip()
-        has_brace = rest.startswith("{") or rest.endswith("}")
-        if has_brace and not (rest.startswith("{") and rest.endswith("}")):
-            raise ValueError(f"Invalid braced axis specification {rest!r}")
+        items = _split_braces(dim_str.strip())
 
-        if rest.startswith("{"):
-            ordered = False
-            inner = rest[1:-1].strip()
-            if inner == "...":
+        # A single top-level brace group is the legacy unordered-open form.
+        if len(items) == 1 and isinstance(items[0], list):
+            inner = items[0]
+            if inner == ["..."]:
                 return (), False, True, True, True
-            if "..." in inner:
-                raise ValueError("Ellipsis is not meaningful inside a braced axis specification")
-            raw_tokens = inner.split()
-            leading = trailing = True
-        else:
-            ordered = True
-            unbraced = rest.split()
-            leading = bool(unbraced) and unbraced[0] == "..."
-            if leading:
-                unbraced = unbraced[1:]
-            trailing = bool(unbraced) and unbraced[-1] == "..."
-            if trailing:
-                unbraced = unbraced[:-1]
-            raw_tokens = unbraced
+            axes = _parse_group_tokens(inner, context="An unordered specification")
+            _validate_unique_axis_names(axes)
+            return tuple(_AxisToken(a.name, a.size) for a in axes), False, True, True, False
 
-            if "..." in unbraced:
-                raise ValueError("Ellipsis may only appear at the very start or end of an ordered spec")
-            if leading and trailing:
-                raise ValueError(
-                    "An ordered spec cannot allow extra axes on both ends; use a contiguous-subsequence-anywhere spec"
-                )
+        # Otherwise: ordered, with optional leading/trailing ellipsis and optional contiguous groups.
+        leading = items[0] == "..."
+        if leading:
+            items = items[1:]
+        trailing = bool(items) and items[-1] == "..."
+        if trailing:
+            items = items[:-1]
+        if leading and trailing:
+            raise ValueError(
+                "An ordered spec cannot allow extra axes on both ends; use a contiguous-subsequence-anywhere spec"
+            )
+        if "..." in items:
+            raise ValueError("Ellipsis may only appear at the very start or end of an ordered spec")
 
-        named_axes = [_parse_string_token(token) for token in raw_tokens]
-        if not ordered and any(axis.name is None for axis in named_axes):
-            raise ValueError("An unordered specification cannot contain an anonymous axis")
-        _validate_unique_axis_names(named_axes)
-        parsed = tuple(_AxisToken(axis.name, axis.size) for axis in named_axes)
-        return parsed, ordered, leading, trailing, False
+        segments: list[_Segment] = []
+        all_axes: list[NamedAxis] = []
+        for item in items:
+            if isinstance(item, list):
+                if not item:
+                    raise ValueError("Empty braced group in axis specification")
+                axes = _parse_group_tokens(item, context="A braced group")
+                all_axes += axes
+                members = tuple(sorted((_AxisToken(a.name, a.size) for a in axes), key=lambda t: t.name or ""))
+                # a one-element group is just a token
+                segments.append(members[0] if len(members) == 1 else _AxisGroup(members))
+            else:
+                axis = _parse_string_token(item)
+                all_axes.append(axis)
+                segments.append(_AxisToken(axis.name, axis.size))
+        _validate_unique_axis_names(all_axes)
+        return tuple(segments), True, leading, trailing, False
 
     def _finalize(self) -> None:
-        self._key = (self.ordered, self.leading_extra, self.trailing_extra, self.is_wildcard, self.tokens)
+        self._key = (self.ordered, self.leading_extra, self.trailing_extra, self.is_wildcard, self.segments)
         if self.is_wildcard:
             self._describe = "any axes (wildcard)"
         elif not self.tokens and self.ordered:
@@ -209,10 +286,7 @@ class NamedAxisSpec:
         elif not self.ordered:
             self._describe = "any axes (unordered, open)"
         else:
-            axes = " ".join(
-                (token.name if token.name is not None else "_") + (f":{token.size}" if token.size is not None else "")
-                for token in self.tokens
-            )
+            axes = " ".join(_fmt_segment(s) for s in self.segments)
             if self.leading_extra:
                 self._describe = f"ordered axes that end with {axes}"
             elif self.trailing_extra:
@@ -233,14 +307,26 @@ class NamedAxisSpec:
         return hash(self._key)
 
 
-def _bind_axis(name: str, size: int) -> None:
-    single_memo, _, _, _ = get_shape_memo()
-    existing = single_memo.get(name)
-    if existing is None:
-        single_memo[name] = size
-    elif existing != size:
+class _SizeProbe:
+    """A 1-D stand-in whose only job is to carry one axis size into jaxtyping's dimension memo."""
+
+    __slots__ = ("shape", "dtype")
+
+    def __init__(self, size: int) -> None:
+        self.shape = (size,)
+        self.dtype = np.dtype("float32")
+
+
+@lru_cache(maxsize=None)
+def _probe_type(symbol: str) -> Any:
+    return Shaped[_SizeProbe, symbol]
+
+
+def _bind_axis(symbol: str, size: int) -> None:
+    """Bind ``symbol`` to ``size`` in the active jaxtyping memo (same one `jaxtyped` and plain arrays use)."""
+    if not isinstance(_SizeProbe(size), _probe_type(symbol)):
         raise NamedArrayAxisError(
-            f"Size mismatch for axis {name!r}: got {size}, but a previous argument bound {name!r}={existing}"
+            f"Size mismatch for axis {symbol!r}: got {size}, which conflicts with a size bound by an earlier argument"
         )
 
 
@@ -262,12 +348,42 @@ def _token_matches(axis: Axis, token: _AxisToken) -> bool:
         return True
     if isinstance(token.size, int):
         return axis.size == token.size
-    # Symbolic size check handled via memo
+    # Symbolic sizes are checked by binding (see `_bind_token`)
     return True
 
 
+def _bind_token(axis: Axis, token: _AxisToken) -> None:
+    if isinstance(token.size, str):
+        _bind_axis(token.size, axis.size)
+    if token.name is not None:
+        _bind_axis(token.name, axis.size)
+
+
+def _match_segments(window: tuple[Axis, ...], segments: tuple[_Segment, ...]) -> list[tuple[Axis, _AxisToken]] | None:
+    """Pair every axis in ``window`` with the token it satisfies, or return None on mismatch."""
+    pairs: list[tuple[Axis, _AxisToken]] = []
+    i = 0
+    for seg in segments:
+        if isinstance(seg, _AxisGroup):
+            chunk = window[i : i + len(seg.members)]
+            by_name = {t.name: t for t in seg.members}
+            if len(chunk) != len(seg.members) or {a.name for a in chunk} != by_name.keys():
+                return None
+            for a in chunk:
+                if not _token_matches(a, by_name[a.name]):
+                    return None
+                pairs.append((a, by_name[a.name]))
+            i += len(chunk)
+        else:
+            if i >= len(window) or not _token_matches(window[i], seg):
+                return None
+            pairs.append((window[i], seg))
+            i += 1
+    return pairs
+
+
 def _validate_ordered(axes: tuple[Axis, ...], spec: NamedAxisSpec) -> None:
-    n = len(spec.tokens)
+    n = spec.width
     if not spec.leading_extra and not spec.trailing_extra:
         window, ok = axes, len(axes) == n
     elif spec.leading_extra:
@@ -275,30 +391,23 @@ def _validate_ordered(axes: tuple[Axis, ...], spec: NamedAxisSpec) -> None:
     else:
         window, ok = axes[:n], len(axes) >= n
 
-    if ok:
-        ok = all(_token_matches(a, t) for a, t in zip(window, spec.tokens))
-
-    if not ok:
+    pairs = _match_segments(window, spec.segments) if ok else None
+    if pairs is None:
         raise NamedArrayAxisError(f"NamedArray axes {list(axes)} do not satisfy spec {spec._raw!r}")
 
-    for a, t in zip(window, spec.tokens):
-        if t.name is not None:
-            if isinstance(t.size, str):
-                _bind_axis(t.size, a.size)
-            _bind_axis(t.name, a.size)
+    for a, t in pairs:
+        _bind_token(a, t)
 
 
 def _validate_unordered(axes: tuple[Axis, ...], spec: NamedAxisSpec) -> None:
-    named = {a.name: a.size for a in axes if a.name is not None}
+    named = {a.name: a for a in axes if a.name is not None}
     for t in spec.tokens:
         if t.name not in named:
             raise NamedArrayAxisError(f"NamedArray missing axis {t.name!r} for spec {spec._raw!r}")
-        size = named[t.name]
-        if t.size is not None and isinstance(t.size, int) and size != t.size:
-            raise NamedArrayAxisError(f"Axis {t.name!r} has size {size}, expected {t.size}")
-        if isinstance(t.size, str):
-            _bind_axis(t.size, size)
-        _bind_axis(t.name, size)
+        axis = named[t.name]
+        if isinstance(t.size, int) and axis.size != t.size:
+            raise NamedArrayAxisError(f"Axis {t.name!r} has size {axis.size}, expected {t.size}")
+        _bind_token(axis, t)
 
 
 def _validate(instance: Any, valid_dtypes: frozenset[np.dtype] | None, spec: NamedAxisSpec) -> None:
