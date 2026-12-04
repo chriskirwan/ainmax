@@ -1,3 +1,5 @@
+from typing import Any
+
 import ainmax as anx
 import pytest
 from ainmax._src.typing import (
@@ -15,7 +17,18 @@ from ainmax._src.typing import (
 from ainmax.feidhm import ones
 from beartype import beartype
 from jaxtyping import jaxtyped, TypeCheckError
-from jaxtyping._storage import pop_shape_memo, push_shape_memo
+
+
+def instance_of(obj: object, annotation: Any) -> bool:
+    """`isinstance` for jaxtyping-style annotations (which type checkers model as `Annotated`, not a class)."""
+    return isinstance(obj, annotation)
+
+
+@pytest.fixture
+def memo():
+    """A fresh jaxtyping dimension memo, as inside a `@jaxtyped` call."""
+    with jaxtyped("context"):
+        yield
 
 
 class TestNamedAxisSpecGrammar:
@@ -148,13 +161,8 @@ class TestNamedAxisSpecGrammar:
         assert repr(NamedAxisSpec("a b")) == "NamedAxisSpec('a b')"
 
 
+@pytest.mark.usefixtures("memo")
 class TestAxisValidationUnordered:
-    def setup_method(self):
-        push_shape_memo({})
-
-    def teardown_method(self):
-        pop_shape_memo()
-
     def test_exact_named_axes_pass(self):
         spec = NamedAxisSpec("{a b}")
         axes = (anx.Axis(2, "a"), anx.Axis(3, "b"))
@@ -183,13 +191,8 @@ class TestAxisValidationUnordered:
         _validate_unordered(axes, spec)
 
 
+@pytest.mark.usefixtures("memo")
 class TestAxisValidationOrdered:
-    def setup_method(self):
-        push_shape_memo({})
-
-    def teardown_method(self):
-        pop_shape_memo()
-
     def test_exact_match_passes(self):
         spec = NamedAxisSpec("a b")
         axes = (anx.Axis(2, "a"), anx.Axis(3, "b"))
@@ -266,39 +269,39 @@ class TestDtypeAndInstanceValidation:
     def test_matching_dtype_and_axes_passes(self):
         chain = anx.Axis(4, "chain")
         arr = ones(chain, dtype="csingle")
-        assert isinstance(arr, Complex[anx.NamedArray, "chain"])
+        assert instance_of(arr, Complex[anx.NamedArray, "chain"])
 
     def test_wrong_dtype_fails(self):
         chain = anx.Axis(4, "chain")
         arr = ones(chain, dtype="csingle")
-        assert not isinstance(arr, Int[anx.NamedArray, "chain"])
+        assert not instance_of(arr, Int[anx.NamedArray, "chain"])
 
     def test_wrong_axis_name_fails(self):
         chain = anx.Axis(4, "chain")
         arr = ones(chain, dtype="csingle")
-        assert not isinstance(arr, Complex[anx.NamedArray, "batch"])
+        assert not instance_of(arr, Complex[anx.NamedArray, "batch"])
 
     def test_wildcard_ignores_axes_but_checks_dtype(self):
         chain = anx.Axis(4, "chain")
         arr = ones(chain, dtype="csingle")
-        assert isinstance(arr, Complex[anx.NamedArray, "..."])
-        assert not isinstance(arr, Int[anx.NamedArray, "..."])
+        assert instance_of(arr, Complex[anx.NamedArray, "..."])
+        assert not instance_of(arr, Int[anx.NamedArray, "..."])
 
     def test_shaped_accepts_any_dtype(self):
         chain = anx.Axis(4, "chain")
         arr = ones(chain, dtype="csingle")
-        assert isinstance(arr, Shaped[anx.NamedArray, "chain"])
+        assert instance_of(arr, Shaped[anx.NamedArray, "chain"])
 
     def test_scalar_spec_on_scalar_array(self):
         scalar = ones((), dtype="float32")
-        assert isinstance(scalar, Float[anx.NamedArray, ""])
+        assert instance_of(scalar, Float[anx.NamedArray, ""])
 
     def test_plain_array_type_falls_through_to_stock_jaxtyping(self):
         import jax.numpy as jnp
 
         x = jnp.zeros((3, 4), dtype=jnp.float32)
-        assert isinstance(x, Float[jnp.ndarray, "a b"])
-        assert not isinstance(x, Int[jnp.ndarray, "a b"])
+        assert instance_of(x, Float[jnp.ndarray, "a b"])
+        assert not instance_of(x, Int[jnp.ndarray, "a b"])
 
     def test_brace_syntax_rejected_for_plain_arrays(self):
         import jax.numpy as jnp
@@ -339,13 +342,8 @@ class TestCaching:
         assert c1 is c2
 
 
+@pytest.mark.usefixtures("memo")
 class TestBindAxisUnordered:
-    def setup_method(self):
-        push_shape_memo({})
-
-    def teardown_method(self):
-        pop_shape_memo()
-
     def test_first_occurrence_binds(self):
         spec = NamedAxisSpec("{chain}")
         _validate_unordered((anx.Axis(4, "chain"),), spec)
@@ -366,13 +364,8 @@ class TestBindAxisUnordered:
         _validate_unordered((anx.Axis(99, "batch"),), NamedAxisSpec("{batch}"))
 
 
+@pytest.mark.usefixtures("memo")
 class TestBindAxisOrdered:
-    def setup_method(self):
-        push_shape_memo({})
-
-    def teardown_method(self):
-        pop_shape_memo()
-
     def test_anonymous_axes_are_not_bound(self):
         spec = NamedAxisSpec("batch _ chain")
         axes_a = (anx.Axis(2, "batch"), anx.Axis(5, None), anx.Axis(4, "chain"))
@@ -393,15 +386,11 @@ class TestMemoResetsBetweenCalls:
     def test_fresh_push_pop_clears_bindings(self):
         spec = NamedAxisSpec("chain")
 
-        push_shape_memo({})
-        _validate_ordered((anx.Axis(4, "chain"),), spec)
-        pop_shape_memo()
+        with jaxtyped("context"):
+            _validate_ordered((anx.Axis(4, "chain"),), spec)
 
-        push_shape_memo({})
-        try:
+        with jaxtyped("context"):
             _validate_ordered((anx.Axis(8, "chain"),), spec)
-        finally:
-            pop_shape_memo()
 
 
 class TestEndToEndJaxtyped:
@@ -451,3 +440,118 @@ class TestEndToEndJaxtyped:
 
         with pytest.raises(TypeCheckError):
             combine(fields, jnp.zeros((7,), dtype=jnp.int32))
+
+
+class TestBracedGroupsInOrderedSpecs:
+    def test_suffix_group_parses(self):
+        spec = NamedAxisSpec("... {a b}")
+        assert spec.ordered and spec.leading_extra and not spec.trailing_extra
+        assert [t.name for t in spec.tokens] == ["a", "b"]
+        assert spec.width == 2
+        assert "end with {a b}" in spec.describe()
+
+    def test_whitespace_inside_and_around_braces_is_free(self):
+        assert NamedAxisSpec("... {a b  }") == NamedAxisSpec("...{ a b }") == NamedAxisSpec("...   {a   b}")
+
+    def test_group_is_order_insensitive_for_equality(self):
+        assert NamedAxisSpec("x {a b}") == NamedAxisSpec("x {b a}")
+        assert hash(NamedAxisSpec("x {a b}")) == hash(NamedAxisSpec("x {b a}"))
+
+    def test_group_differs_from_ordered_tokens(self):
+        assert NamedAxisSpec("x {a b}") != NamedAxisSpec("x a b")
+
+    def test_single_member_group_is_a_plain_token(self):
+        assert NamedAxisSpec("x {a}") == NamedAxisSpec("x a")
+
+    def test_top_level_single_group_is_still_unordered_open(self):
+        assert not NamedAxisSpec("{a b}").ordered
+
+    def test_two_groups_are_ordered(self):
+        spec = NamedAxisSpec("{a b} {c d}")
+        assert spec.ordered and spec.width == 4
+
+    def test_group_with_prefix_ellipsis(self):
+        assert NamedAxisSpec("{a b} ...").trailing_extra
+
+    @pytest.mark.parametrize(
+        "bad, match",
+        [
+            ("x {a b", "Invalid braced"),
+            ("x a} b", "Invalid braced"),
+            ("x {a {b}}", "Nested braces"),
+            ("x {}", "Empty braced group"),
+            ("x {a ... b}", "not meaningful inside a braced"),
+            ("x {a _}", "anonymous axis"),
+            ("x {a 3}", "anonymous axis"),
+            ("x {a b} a", "Duplicate named axis"),
+            ("{a b} ... {c d} ...", "only appear at the very start or end|both ends"),
+        ],
+    )
+    def test_invalid_group_specs(self, bad, match):
+        with pytest.raises(ValueError, match=match):
+            NamedAxisSpec(bad)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_matches_either_order(self):
+        spec = NamedAxisSpec("... {a b}")
+        _validate_ordered((anx.Axis(9, "x"), anx.Axis(2, "a"), anx.Axis(3, "b")), spec)
+        _validate_ordered((anx.Axis(9, "x"), anx.Axis(3, "b"), anx.Axis(2, "a")), spec)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_must_be_contiguous(self):
+        spec = NamedAxisSpec("x {a b} y")
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered(
+                (anx.Axis(1, "x"), anx.Axis(2, "a"), anx.Axis(5, "z"), anx.Axis(3, "b"), anx.Axis(1, "y")), spec
+            )
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_in_the_middle(self):
+        spec = NamedAxisSpec("x {a b} y")
+        for pair in [("a", "b"), ("b", "a")]:
+            sizes = {"a": 2, "b": 3}
+            axes = (anx.Axis(1, "x"), *(anx.Axis(sizes[n], n) for n in pair), anx.Axis(1, "y"))
+            _validate_ordered(axes, spec)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_rejects_extra_or_missing_members(self):
+        spec = NamedAxisSpec("{a b} c")
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered((anx.Axis(2, "a"), anx.Axis(3, "q"), anx.Axis(1, "c")), spec)
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered((anx.Axis(2, "a"), anx.Axis(1, "c")), spec)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_rejects_anonymous_axis(self):
+        spec = NamedAxisSpec("{a b}  ...")
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered((anx.Axis(2, "a"), anx.Axis(3, None)), spec)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_member_sizes_checked_and_bound(self):
+        spec = NamedAxisSpec("... {a:2 b}")
+        _validate_ordered((anx.Axis(3, "b"), anx.Axis(2, "a")), spec)
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered((anx.Axis(3, "a"), anx.Axis(3, "b")), spec)
+
+    @pytest.mark.usefixtures("memo")
+    def test_group_binds_across_calls(self):
+        spec = NamedAxisSpec("... {a b}")
+        _validate_ordered((anx.Axis(2, "a"), anx.Axis(3, "b")), spec)
+        with pytest.raises(NamedArrayAxisError, match="'b'"):
+            _validate_ordered((anx.Axis(2, "a"), anx.Axis(4, "b")), spec)
+
+    def test_isinstance_with_group_annotation(self):
+        arr = ones((anx.Axis(5, "t"), anx.Axis(2, "a"), anx.Axis(3, "b")), dtype="float32")
+        assert instance_of(arr, Float[anx.NamedArray, "... {a b}"])
+        assert instance_of(arr, Float[anx.NamedArray, "... {b a}"])
+        assert not instance_of(arr, Float[anx.NamedArray, "... {a t}"])
+
+
+@pytest.mark.usefixtures("memo")
+class TestSymbolicSizes:
+    def test_symbolic_size_binds_on_anonymous_axes_too(self):
+        spec = NamedAxisSpec("_:N")
+        _validate_ordered((anx.Axis(4, None),), spec)
+        with pytest.raises(NamedArrayAxisError):
+            _validate_ordered((anx.Axis(5, None),), spec)
