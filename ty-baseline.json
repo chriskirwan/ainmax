@@ -1,32 +1,6 @@
 {
   "version": 0,
   "files": {
-    "tests/feidhm/indexing_test.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 17,
-        "endColumn": 49,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 14,
-        "endColumn": 46,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 14,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 14,
-        "endColumn": 39,
-        "lineCount": 1
-      }
-    ],
     "tests/typing_test.py": [
       {
         "rule": "invalid-argument-type",
