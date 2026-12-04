@@ -822,10 +822,10 @@ def istft(
     index = _segment_index(length, nperseg_i, nstep, segment, sample)
     outer = frames.axes[:-2]
     reconstructed = (
-        creation.zeros((*outer, Axis(length, position)), dtype=frames.array.dtype).at[{position: index}].add(frames)  # ty: ignore[invalid-argument-type]
+        creation.zeros((*outer, Axis(length, position)), dtype=frames.array.dtype).at[{position: index}].add(frames)
     )
     squares = operations.broadcast_to(window_axis * window_axis, index.axes)
-    norm = creation.zeros((Axis(length, position),), dtype=win.dtype).at[{position: index}].add(squares)  # ty: ignore[invalid-argument-type]
+    norm = creation.zeros((Axis(length, position),), dtype=win.dtype).at[{position: index}].add(squares)
 
     if boundary:
         trim = {position: slice(nperseg_i // 2, length - nperseg_i // 2)}
