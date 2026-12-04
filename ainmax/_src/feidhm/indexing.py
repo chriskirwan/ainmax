@@ -1,7 +1,7 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import EllipsisType
-from typing import cast
+from typing import Any, cast, Protocol
 
 import jax.lax
 import jax.numpy as jnp
@@ -16,7 +16,26 @@ from ainmax._src.typing import NamedArray, NamedArrayLike
 
 
 AxisIndex = int | slice | NamedArray | None
-NamedIndex = AxisIndex | EllipsisType | tuple[AxisIndex | EllipsisType, ...] | Mapping[AxisSelector, AxisIndex]
+
+
+class AxisMapping[V](Protocol):
+    """A mapping from `AxisSelector` to ``V``, where the keys may freely mix names, positions and `Axis` objects.
+
+    ``Mapping`` is invariant in its key type, so ``Mapping[AxisSelector, V]`` rejects a ``dict[str, V]`` and a mixed
+    ``dict[str | int, V]`` (named and anonymous axes, e.g. ``{"x": 1, 2: 0}`` for ``f32[x:4, y:8, ?:3]``) whenever
+    the expected type is not propagated into the literal -- e.g. in a subscript like ``x.at[{"i": 0}]`` or for a
+    pre-built dict variable. This protocol is covariant in both the keys and ``V``, so every such dict is accepted,
+    while keys that are not axis selectors (say ``{3.5: 1}``) are still rejected.
+    """
+
+    def keys(self) -> Iterable[AxisSelector]: ...
+    def items(self) -> Iterable[tuple[AxisSelector, V]]: ...
+    def __getitem__(self, key: Any, /) -> V: ...
+
+
+AxisIndexMapping = AxisMapping[AxisIndex]
+PositionalIndex = AxisIndex | EllipsisType | tuple[AxisIndex | EllipsisType, ...]
+NamedIndex = PositionalIndex | AxisIndexMapping
 
 StaticInt = int | np.integer
 StaticScalar = np.bool_ | np.number | bool | int | float | complex
@@ -29,8 +48,8 @@ def _resolve_index(axes: tuple[Axis, ...], selector: AxisSelector, fn_name: str)
     return position
 
 
-def _resolve_index_map(axes: tuple[Axis, ...], selectors: Mapping[AxisSelector, object], fn_name: str):
-    resolved: dict[int, object] = {}
+def _resolve_index_map[V](axes: tuple[Axis, ...], selectors: AxisMapping[V], fn_name: str) -> dict[int, V]:
+    resolved: dict[int, V] = {}
     for selector, value in selectors.items():
         position = _resolve_index(axes, selector, fn_name)
         if position in resolved:
@@ -249,7 +268,9 @@ def resolve_index(
                 )
             per_key[position] = value
     else:
-        tup = slices if isinstance(slices, tuple) else (slices,)
+        # A protocol is not excluded by the ``isinstance(slices, Mapping)`` check above, so narrow explicitly.
+        positional = cast(PositionalIndex, slices)
+        tup = positional if isinstance(positional, tuple) else (positional,)
         expanded = _expand_positional_key(tup, ndim, fn_name)
         per_key = [v if v is None or isinstance(v, AxisIndex) else _wrap_bare_array(v) for v in expanded]
 
@@ -272,8 +293,8 @@ def resolve_index(
 
 def dynamic_slice(
     array: NamedArray,
-    start: Mapping[AxisSelector, NamedArrayLike],
-    length: Mapping[AxisSelector, StaticInt],
+    start: AxisMapping[NamedArrayLike],
+    length: AxisMapping[StaticInt],
 ) -> NamedArray:
     """Slice a `NamedArray` at a traced start position with a static length.
 
@@ -320,7 +341,7 @@ def dynamic_slice(
 
     for position, s in start_positions.items():
         starts[position] = util.scalar_namedarray_to_jax_scalar(s)
-        size = cast(int, length_positions[position])
+        size = int(length_positions[position])
         sizes[position] = size
         new_axes[position] = array.axes[position].resize(size)
 
@@ -328,7 +349,7 @@ def dynamic_slice(
     return constructors.array(sliced, tuple(new_axes))
 
 
-def dynamic_update_slice(array: NamedArray, update: NamedArrayLike, start: Mapping[AxisSelector, NamedArrayLike]):
+def dynamic_update_slice(array: NamedArray, update: NamedArrayLike, start: AxisMapping[NamedArrayLike]):
     """The write-side counterpart to `dynamic_slice`: `jax.lax.dynamic_update_slice`
     with a traced start. `update`'s own shape (not `start`) determines how much
     of `array` gets overwritten along every axis -- same as `lax`'s own

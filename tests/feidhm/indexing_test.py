@@ -421,3 +421,134 @@ class TestChoose:
     def test_no_choices_raises(self):
         with pytest.raises(ValueError, match="at least one choice"):
             choose(array([0], (Axis(1, "x"),)), [])
+
+
+@pytest.fixture
+def mixed(x4, y8):
+    """``f32[x:4, ?:3, y:8]``: named axes interleaved with an anonymous one (selectable only by position)."""
+    return _grid(x4, Axis(3), y8)
+
+
+class TestMixedAxisSelectors:
+    """Named (``str``), positional (``int``) and `Axis` selectors may be freely mixed in one mapping.
+
+    ``Mapping`` is invariant in its key type, so these also pin the *static* typing of the mapping arguments: dict
+    literals in a subscript and pre-built dict variables must type-check, not just run.
+    """
+
+    def test_getitem_mixed_name_and_position(self, mixed, y8):
+        res = mixed[{"x": 1, 1: 2}]
+        assert res.axes == (y8,)
+        assert jnp.array_equal(res.array, mixed.array[1, 2, :])
+
+    def test_getitem_mixed_axis_object_and_position(self, mixed, x4, y8):
+        res = mixed[{x4: 3, 1: slice(0, 2)}]
+        assert res.axes == (Axis(2), y8)
+        assert jnp.array_equal(res.array, mixed.array[3, 0:2, :])
+
+    def test_at_get_mixed_literal(self, mixed, y8):
+        res = mixed.at[{"x": 1, 1: slice(0, 2)}].get()
+        assert res.axes == (Axis(2), y8)
+        assert jnp.array_equal(res.array, mixed.array[1, 0:2, :])
+
+    def test_at_prebuilt_dict_variable(self, mixed, y8):
+        index = {"x": 1, 1: slice(0, 2)}  # inferred as dict[str | int, int | slice]
+        res = NamedIndexUpdateHelper(mixed)[index].get()
+        assert res.axes == (Axis(2), y8)
+        assert jnp.array_equal(res.array, mixed.array[1, 0:2, :])
+
+    def test_at_prebuilt_str_only_dict_variable(self, named_3d):
+        index = {"x": 1}  # dict[str, int]: not a Mapping[AxisSelector, ...] under key invariance
+        res = NamedIndexUpdateHelper(named_3d)[index].get()
+        assert jnp.array_equal(res.array, named_3d.array[1])
+
+    def test_at_set_mixed(self, mixed):
+        ref = NamedIndexUpdateHelper(mixed)[{"x": 0, 2: 7}]
+        updated = ref.set(zeros(ref.output_axes))
+        assert updated.axes == mixed.axes
+        assert jnp.array_equal(updated.array[0, :, 7], jnp.zeros(3))
+        assert jnp.array_equal(updated.array[1], mixed.array[1])
+
+    def test_mixed_selectors_resolving_to_the_same_axis_raise(self, mixed, x4):
+        # "x" and position 0 are the same axis
+        with pytest.raises(ValueError, match="only one index"):
+            mixed[{"x": 1, 0: 2}]
+        with pytest.raises(ValueError, match="only one index"):
+            mixed[{x4: 1, "x": 2}]
+
+    def test_out_of_range_position_raises(self, mixed):
+        with pytest.raises(ValueError, match="not found"):
+            mixed[{9: 0}]
+
+    def test_non_selector_key_raises_and_is_rejected_statically(self, mixed):
+        # A float is not an axis selector. The checker must reject it (the `ty: ignore` would be flagged as unused
+        # if the mapping type ever became too permissive, e.g. `Mapping[Any, ...]`) and so must the runtime.
+        with pytest.raises(ValueError, match="not found"):
+            NamedIndexUpdateHelper(mixed)[{3.5: 1}]  # ty: ignore[invalid-argument-type]
+
+    def test_positional_and_tuple_forms_unaffected(self, mixed):
+        assert jnp.array_equal(mixed[1].array, mixed.array[1])
+        assert jnp.array_equal(mixed[1, ..., 2].array, mixed.array[1, ..., 2])
+        assert jnp.array_equal(mixed[:, 0:2, 3].array, mixed.array[:, 0:2, 3])
+
+    def test_dynamic_slice_mixed_keys(self, mixed):
+        res = dynamic_slice(mixed, start={"x": 1, 1: 0}, length={"x": 2, 1: 2})
+        assert res.axes == (Axis(2, "x"), Axis(2), mixed.axes[2])
+        assert jnp.array_equal(res.array, jax.lax.dynamic_slice(mixed.array, (1, 0, 0), (2, 2, 8)))
+
+    def test_dynamic_slice_different_key_styles_for_start_and_length(self, mixed, x4):
+        # Start and length need not use the same selector spelling for an axis.
+        res = dynamic_slice(mixed, start={x4: 1}, length={0: 2})
+        assert res.axes[0] == Axis(2, "x")
+        assert jnp.array_equal(res.array, mixed.array[1:3])
+
+    def test_dynamic_slice_prebuilt_dict_variables(self, x4, y8):
+        a = _grid(x4, y8)
+        start = {"y": 2}  # dict[str, int]
+        length = {"y": 3}
+        res = dynamic_slice(a, start=start, length=length)
+        assert jnp.array_equal(res.array, jax.lax.dynamic_slice(a.array, (0, 2), (4, 3)))
+
+    def test_dynamic_slice_traced_start_in_mixed_dict_variable(self, mixed):
+        @jax.jit
+        def f(i, j):
+            start = {"x": i, 1: j}  # dict[str | int, Array]
+            return dynamic_slice(mixed, start=start, length={"x": 2, 1: 2}).array
+
+        expected = jax.lax.dynamic_slice(mixed.array, (1, 1, 0), (2, 2, 8))
+        assert jnp.array_equal(f(1, 1), expected)
+
+    def test_dynamic_slice_numpy_integer_length(self, x4, y8):
+        a = _grid(x4, y8)
+        res = dynamic_slice(a, start={"y": 2}, length={"y": np.int64(3)})
+        assert res.axes == (x4, Axis(3, "y"))
+        assert isinstance(res.axes[1].size, int)
+
+    def test_dynamic_slice_duplicate_mixed_selector_raises(self, mixed):
+        with pytest.raises(ValueError, match="multiple selectors"):
+            dynamic_slice(mixed, start={"x": 0, 0: 1}, length={"x": 2})
+
+    def test_dynamic_update_slice_mixed_keys(self, mixed):
+        update = ones((Axis(2, "x"), Axis(2), mixed.axes[2]), dtype=jnp.float32)
+        res = dynamic_update_slice(mixed, update, start={"x": 1, 1: 1})
+        expected = jax.lax.dynamic_update_slice(mixed.array, update.array, (1, 1, 0))
+        assert res.axes == mixed.axes
+        assert jnp.array_equal(res.array, expected)
+
+    def test_dynamic_update_slice_prebuilt_dict_variable(self, x4):
+        a = zeros(x4)
+        update = array([9.0, 9.0], (Axis(2, "x"),))
+        start = {"x": 1}  # dict[str, int]
+        res = dynamic_update_slice(a, update, start=start)
+        assert jnp.array_equal(res.array, jnp.array([0.0, 9.0, 9.0, 0.0]))
+
+    def test_dynamic_update_slice_traced_start_in_mixed_dict_variable(self, mixed):
+        update = ones((Axis(2, "x"), Axis(2), mixed.axes[2]), dtype=jnp.float32)
+
+        @jax.jit
+        def f(i, j):
+            start = {"x": i, 1: j}
+            return dynamic_update_slice(mixed, update, start=start).array
+
+        expected = jax.lax.dynamic_update_slice(mixed.array, update.array, (1, 1, 0))
+        assert jnp.array_equal(f(1, 1), expected)
