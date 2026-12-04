@@ -23,7 +23,7 @@ Primitive Irish · From Proto-Celtic anman, meaning "name"; ancestor of Old Iris
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
 [![JAX](https://img.shields.io/badge/powered%20by-JAX-8A2BE2)](https://github.com/jax-ml/jax)
 [![License](https://img.shields.io/badge/license-apache-v2)](LICENSE)
-
+[![Documentation](https://img.shields.io/badge/docs-online-blue)](https://chriskirwan.github.io/ainmax)
 </div>
 ---
 
@@ -43,4 +43,5 @@ By combining explicit array semantics with JAX's compilation, automatic differen
 Requires Python 3.12 or later.
 
 ## Acknowledgements
+
 Significantly inspired by `haliax`, development of which is now moved to [marin](https://github.com/marin-community/marin)
