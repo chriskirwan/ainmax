@@ -26,7 +26,10 @@ from ainmax._src.nn.activations import (
     swish as swish,
     tanh as tanh,
 )
+from ainmax._src.nn.dropout import Dropout as Dropout
+from ainmax._src.nn.embedding import Embedding as Embedding
 from ainmax._src.nn.misc import (
+    dot_product_attention as dot_product_attention,
     log_softmax as log_softmax,
     logsumexp as logsumexp,
     one_hot as one_hot,
@@ -36,6 +39,7 @@ from ainmax._src.nn.misc import (
 
 
 __all__ = [
+    "dot_product_attention",
     "celu",
     "elu",
     "gelu",
@@ -67,4 +71,6 @@ __all__ = [
     "one_hot",
     "softmax",
     "standardize",
+    "Dropout",
+    "Embedding",
 ]
