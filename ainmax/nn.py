@@ -28,6 +28,7 @@ from ainmax._src.nn.activations import (
 )
 from ainmax._src.nn.dropout import Dropout as Dropout
 from ainmax._src.nn.embedding import Embedding as Embedding
+from ainmax._src.nn.linear import Identity as Identity, Linear as Linear, MLP as MLP
 from ainmax._src.nn.misc import (
     dot_product_attention as dot_product_attention,
     log_softmax as log_softmax,
@@ -73,4 +74,7 @@ __all__ = [
     "standardize",
     "Dropout",
     "Embedding",
+    "Identity",
+    "Linear",
+    "MLP",
 ]
