@@ -10,6 +10,7 @@ from ainmax._src.feidhm.operations import (
     reshape as reshape,
     split as split,
     transpose as transpose,
+    where as where,
 )
 from ainmax._src.feidhm.reductions import (
     mean as mean,
