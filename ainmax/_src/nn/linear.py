@@ -1,5 +1,3 @@
-"""Linear and multilayer perceptron modules for named arrays."""
-
 from collections.abc import Callable
 from math import sqrt
 
@@ -44,12 +42,12 @@ class Linear(eqx.Module):
         dtype = default_floating_dtype().floating if dtype is None else dtype
         w_key, b_key = split(key)
 
+        self.in_features = in_features
+        self.out_features = out_features
+
         lim = 1 / sqrt(in_features.size)
         self.weight = default_rand_init(w_key, (out_features, in_features), dtype, lim)
         self.bias = default_rand_init(b_key, out_features, dtype, lim) if use_bias else None
-
-        self.in_features = in_features
-        self.out_features = out_features
 
     def __call__(self, x: NamedArray) -> NamedArray:
         """Apply the affine transformation, replacing ``in_features`` with ``out_features``."""
@@ -58,6 +56,44 @@ class Linear(eqx.Module):
             x = x + self.bias
 
         return x
+
+
+class Bilinear(eqx.Module):
+    """Applies a bilinear transformation to the incoming data"""
+
+    left_in_features: Axis
+    right_in_features: Axis
+    out_features: Axis
+    weight: NamedArray
+    bias: NamedArray | None
+
+    def __init__(
+        self,
+        key: PRNGKey,
+        left_in_features: Axis,
+        right_in_features: Axis,
+        out_features: Axis,
+        use_bias: bool = True,
+        dtype: DTypeLike | None = None,
+    ):
+        dtype = default_floating_dtype().floating if dtype is None else dtype
+        w_key, b_key = split(key)
+
+        self.left_in_features = left_in_features
+        self.right_in_features = right_in_features
+        self.out_features = out_features
+
+        lim = 1 / sqrt(left_in_features.size)
+        self.weight = default_rand_init(w_key, (out_features, left_in_features, right_in_features), dtype, lim)
+        self.bias = default_rand_init(b_key, out_features, dtype, lim) if use_bias else None
+
+    def __call__(self, x1: NamedArray, x2: NamedArray):
+        x1_dot_w = matmul(x1, self.weight, ((self.left_in_features,), (self.left_in_features,)))
+        y = matmul(x1_dot_w, x2, ((self.right_in_features,), (self.right_in_features,)))
+
+        if self.bias is not None:
+            y = y + self.bias
+        return y
 
 
 class Identity(eqx.Module):
