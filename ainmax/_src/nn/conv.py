@@ -7,10 +7,11 @@ import jax.lax as lax
 import jax.numpy as jnp
 from jax.typing import DTypeLike
 
-from ainmax._src.axis import Axis, AxisLike, AxisSpec
+from ainmax._src.axis import Axis, AxisLike, AxisShape, AxisSpec
 from ainmax._src.axis_util import (
     axis_indices,
     axis_names,
+    axis_shape_to_tuple,
     axis_sizes,
     axis_spec_to_tuple,
     make_axes,
@@ -162,7 +163,7 @@ class Conv(Convolution):
     def __init__(
         self,
         key: PRNGKey,
-        spatial_axes: AxisSpec,
+        spatial_axes: AxisShape,
         in_channel: Axis,
         out_channel: Axis,
         kernel_size: KernelParam[int],
@@ -174,7 +175,7 @@ class Conv(Convolution):
         use_bias: bool = True,
         dtype: DTypeLike | None = None,
     ):
-        spatial_axis_names = enforce_named_axes(spatial_axes)
+        spatial_axis_names = enforce_named_axes(axis_shape_to_tuple(spatial_axes))
         if padding_mode not in _NUMPY_MODE:
             raise ValueError(f"`padding_mode` must be one of {sorted(_NUMPY_MODE)}, got {padding_mode!r}")
 
@@ -273,7 +274,7 @@ class ConvTranspose(Convolution):
     def __init__(
         self,
         key: PRNGKey,
-        spatial_axes: AxisSpec,
+        spatial_axes: AxisShape,
         in_channel: Axis,
         out_channel: Axis,
         kernel_size: KernelParam[int],
@@ -286,7 +287,7 @@ class ConvTranspose(Convolution):
         use_bias: bool = True,
         dtype: DTypeLike | None = None,
     ):
-        spatial_axis_names = enforce_named_axes(spatial_axes)
+        spatial_axis_names = enforce_named_axes(axis_shape_to_tuple(spatial_axes))
 
         self.spatial_axes = spatial_axis_names
         self.in_channel = in_channel
