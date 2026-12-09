@@ -111,7 +111,7 @@ def broadcast_to(
     shape: AxisShape,
     *,
     out_sharding: ShardingLike | None = None,
-):
+) -> NamedArray:
     """Broadcast an array to a specified shape.
 
     Lynqx uses extended broadcasting semantics that allow broadcasting to a shape with different axes, as long as the
@@ -202,7 +202,7 @@ def broadcast_arrays_and_shape(
     return broadcasted_arrays, target_shape
 
 
-def broadcast_arrays(*arrays: NamedArrayLike, out_sharding: ShardingLike | None = None):
+def broadcast_arrays(*arrays: NamedArrayLike, out_sharding: ShardingLike | None = None) -> tuple[NamedArray, ...]:
     """Broadcast multiple NamedArrays to a common shape.
 
     Args:
@@ -285,7 +285,7 @@ def reshape(a: NamedArrayLike, shape: AxisShape, *, out_sharding: ShardingLike |
     return constructors.array(jax_array, shape_tuple)
 
 
-def transpose(a: NamedArrayLike, permutation: AxisSelection | None = None):
+def transpose(a: NamedArrayLike, permutation: AxisSelection | None = None) -> NamedArray:
     """Transpose a NamedArray according to the given axis permutation.
 
     Args:
@@ -314,7 +314,7 @@ def transpose(a: NamedArrayLike, permutation: AxisSelection | None = None):
     return constructors.array(jax_array, permutes_axes)
 
 
-def swapaxes(a: NamedArrayLike, axis1: AxisSelector, axis2: AxisSelector):
+def swapaxes(a: NamedArrayLike, axis1: AxisSelector, axis2: AxisSelector) -> NamedArray:
     """Swap two axes of a NamedArray.
 
     Args:
@@ -338,7 +338,7 @@ def swapaxes(a: NamedArrayLike, axis1: AxisSelector, axis2: AxisSelector):
     return constructors.array(jax_array, tuple(new_axes))
 
 
-def roll(a: NamedArrayLike, shift: NamedArrayLike | int | Sequence[int], axis: AxisSelection):
+def roll(a: NamedArrayLike, shift: NamedArrayLike | int | Sequence[int], axis: AxisSelection) -> NamedArray:
     """
     Roll a NamedArray along specified axes.
 
@@ -464,7 +464,7 @@ def ravel(a: NamedArrayLike, name: AxisLike | None = None) -> NamedArray:
     return constructors.array(jax_array, (flat_axis,))
 
 
-def flatten(a: NamedArrayLike, name: AxisLike | None = None):
+def flatten(a: NamedArrayLike, name: AxisLike | None = None) -> NamedArray:
     """Flatten an array into a single axis.
 
     This is a convenience alias for :func:`ravel`.
