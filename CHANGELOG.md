@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
+### Added
+
+- Named neural-network primitives, including activations, linear and convolutional layers,
+  embeddings, dropout, pooling, normalization, recurrent cells and layers, and
+  dot-product attention.
+- Round-trip coverage for Equinox-compatible named neural-network modules.
+
+### Changed
+
+- Refactored signal operations to use named FFT operations where applicable.
+- Expanded type annotations and type-checking coverage across named-array APIs and tests.
+
 ## [0.1.1] - 2026-11-30
 
 ### Added
