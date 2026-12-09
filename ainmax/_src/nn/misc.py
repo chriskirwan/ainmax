@@ -24,7 +24,7 @@ from ainmax._src.typing import NamedArray, NamedArrayLike
 
 
 def inverse_softplus(x: NamedArrayLike) -> NamedArray:
-    """ """
+    """Compute the inverse of the softplus function elementwise."""
 
     x = ensure_named("inverse_softplus", x)
 
@@ -36,7 +36,8 @@ def inverse_softplus(x: NamedArrayLike) -> NamedArray:
 
 
 def logmeanexp(a: NamedArrayLike, axis: AxisSelection, keepdims: bool = False, where: NamedArrayLike | None = None):
-    return wrap_reduction_call(jnn.logsumexp)(a, axis, where=where, keepdims=keepdims)
+    """Compute ``log(mean(exp(a)))`` over the selected named axes."""
+    return wrap_reduction_call(jnn.logmeanexp)(a, axis, where=where, keepdims=keepdims)
 
 
 @overload
@@ -76,10 +77,12 @@ def logsumexp(
 
 
 def softmax(x: NamedArrayLike, axis: AxisSelection, *, where: NamedArrayLike | None = None) -> NamedArray:
+    """Compute a softmax over the selected named axes."""
     return wrap_axiswise_call(jnn.softmax)(x, axis, where=where)
 
 
 def log_softmax(x: NamedArrayLike, axis: AxisSelection, *, where: NamedArrayLike | None = None) -> NamedArray:
+    """Compute a log-softmax over the selected named axes."""
     return wrap_axiswise_call(jnn.log_softmax)(x, axis, where=where)
 
 
@@ -345,10 +348,12 @@ def dot_product_attention(
 
 
 def log1mexp(x: NamedArrayLike) -> NamedArray:
+    """Compute ``log(1 - exp(x))`` accurately for negative ``x``."""
     return wrap_elementwise_unary_op(jnn.log1mexp)(x)
 
 
-def default_rand_init(key, shape, dtype, limit):
+def default_rand_init(key, shape, dtype, limit) -> NamedArray:
+    """Initialize a named array uniformly in ``[-limit, limit]``."""
     if jnp.issubdtype(dtype, jnp.complexfloating):
         float_dtype = jnp.finfo(dtype).dtype
         re_key, im_key = split(key)
