@@ -31,7 +31,10 @@ def inverse_softplus(x: NamedArrayLike) -> NamedArray:
     if jnp.issubdtype(x.dtype, jnp.complexfloating):
         raise TypeError(f"inv_softplus does not support complex inputs. Got {x.dtype}")
 
-    x = eqx.error_if(x, x < 0, "invsere_softplus requires strictly psoitive inputs. ")
+    x = array(
+        eqx.error_if(x.array, x.array <= 0, "inverse_softplus requires strictly positive inputs."),
+        x.axes,
+    )
     return x + log(-expm1(-x))
 
 
@@ -73,7 +76,9 @@ def logsumexp(
 ) -> NamedArray | tuple[NamedArray, NamedArray]:
     """Compute the log of the sum of exponentials over a selected axis."""
 
-    return wrap_reduction_call(jnn.logsumexp)(a, axis, b, keepdims=keepdims, return_sign=return_sign, where=where)
+    return wrap_reduction_call(jnn.logsumexp, named_array_kwargs=("b",))(
+        a, axis, keepdims=keepdims, return_sign=return_sign, where=where, b=b
+    )
 
 
 def softmax(x: NamedArrayLike, axis: AxisSelection, *, where: NamedArrayLike | None = None) -> NamedArray:
