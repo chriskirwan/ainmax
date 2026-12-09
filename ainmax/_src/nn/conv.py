@@ -202,18 +202,18 @@ class Conv(Convolution):
         self.bias = default_rand_init(b_key, self.out_channel, dtype, lim) if use_bias else None
 
     def _pad_input(self, x: NamedArray) -> tuple[NamedArray, str | tuple[tuple[int, int], ...]]:
+        if self.padding_mode == "zeros":
+            return x, self.padding
+
         if isinstance(self.padding, str):
-            if self.padding_mode == "zeros":
-                return x, self.padding
             spatial_shape = axis_sizes(resolve_axes(x.axes, self.spatial_axes))
             rhs_shape = tuple(d * (k - 1) + 1 for k, d in zip(self.kernel_size, self.dilation, strict=True))
-
             padding = tuple(lax.padtype_to_pads(spatial_shape, rhs_shape, self.stride, self.padding))
         else:
             padding = self.padding
 
         out = pad(x, dict(zip(self.spatial_axes, padding, strict=True)), _NUMPY_MODE[self.padding_mode])
-        return out, padding
+        return out, ((0, 0),) * len(self.spatial_axes)
 
     def __call__(self, x: NamedArray, *, key: PRNGKey | None = None):
         del key
