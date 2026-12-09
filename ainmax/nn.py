@@ -37,6 +37,14 @@ from ainmax._src.nn.misc import (
     softmax as softmax,
     standardize as standardize,
 )
+from ainmax._src.nn.normalizations import (
+    BatchNorm as BatchNorm,
+    GroupNorm as GroupNorm,
+    LayerNorm as LayerNorm,
+    RMSNorm as RMSNorm,
+    SpectralNorm as SpectralNorm,
+)
+from ainmax._src.nn.pool import Pool as Pool
 
 
 __all__ = [
@@ -77,4 +85,10 @@ __all__ = [
     "Identity",
     "Linear",
     "MLP",
+    "Pool",
+    "LayerNorm",
+    "BatchNorm",
+    "RMSNorm",
+    "GroupNorm",
+    "SpectralNorm",
 ]

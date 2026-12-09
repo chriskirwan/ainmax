@@ -28,4 +28,12 @@ from ainmax._src.feidhm.ufuncs import (
     wrap_elementwise_binary_op as wrap_elementwise_binary_op,
     wrap_elementwise_unary_op as wrap_elementwise_unary_op,
 )
-from ainmax._src.feidhm.util import ensure_named as ensure_named, ensure_named_tuple as ensure_named_tuple
+from ainmax._src.feidhm.util import (
+    ensure_named as ensure_named,
+    ensure_named_tuple as ensure_named_tuple,
+    ensure_scalar as ensure_scalar,
+)
+
+
+# linalg imports hof, which consumes array and transpose from this namespace.
+from ainmax._src.feidhm.linalg import vector_norm as vector_norm  # isort: skip
