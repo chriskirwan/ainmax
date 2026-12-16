@@ -1,10 +1,11 @@
 import math
 import operator
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
+import jax
 import jax.numpy as jnp
 from equinox import filter_jit
 from jax.lax import PrecisionLike
@@ -536,12 +537,33 @@ def einsum(
     return _einsum(named, pattern, opt, precision, preferred_element_type, out_sharding=out_sharding)
 
 
+_REDUCTIONS: dict[str, Callable[..., jax.Array]] = {
+    "sum": jnp.sum,
+    "mean": jnp.mean,
+    "prod": jnp.prod,
+    "max": jnp.max,
+    "min": jnp.min,
+    "any": jnp.any,
+    "all": jnp.all,
+}
+
+Reduction = Literal["sum", "mean", "prod", "max", "min", "any", "all"] | Callable[..., jax.Array]
+
+
 @dataclass(frozen=True)
-class RearrangePlan:
-    """``reshape(split_shape)`` -> ``transpose(perm)`` -> ``reshape(output_shape)``, labelled with `output_axes`."""
+class LayoutPlan:
+    """How `rearrange`, `reduce` and `repeat` move the data, as a fixed sequence of `jax.numpy` steps.
+
+    ``reshape(split_shape)`` -> ``transpose(perm)`` -> reduce the trailing `n_reduced` axes ->
+    ``reshape(expand_shape)`` -> ``broadcast_to(broadcast_shape)`` -> ``reshape(output_shape)``, labelled with
+    `output_axes`. Steps that would not change the array are skipped.
+    """
 
     split_shape: tuple[int, ...]  # input with every group split into its atoms (size-1 groups dropped)
-    perm: tuple[int, ...]
+    perm: tuple[int, ...]  # kept atoms in output order, then the atoms to reduce
+    n_reduced: int  # `reduce` only
+    expand_shape: tuple[int, ...]  # output atoms, with 1 for each atom `repeat` adds
+    broadcast_shape: tuple[int, ...]  # output atoms
     output_shape: tuple[int, ...]
     output_axes: tuple[Axis, ...]
 
@@ -566,15 +588,37 @@ def _split_axis(ax: Axis, labels: tuple[Label, ...], given: Mapping[str, int], t
     return tuple(size for size in known if size is not None)
 
 
+def _new_atoms(parsed: EinopsPattern, existing: Collection[Label], given: Mapping[str, int]) -> dict[Label, int]:
+    """`repeat`: the output labels that are not in the input, with their sizes (which must be given)."""
+    new: dict[Label, int] = {}
+    for item in parsed.rhs or ():
+        members = item.axes if isinstance(item, GroupSubscript) else (item,)
+        for m in members:
+            if isinstance(m, AxisSubscript) and m.label not in existing and m.label not in new:
+                if m.label not in given:
+                    raise SubscriptError(
+                        f"new axis {m.label!r} is not in the input; give its size as a keyword argument",
+                        parsed.text,
+                        m.pos,
+                    )
+                new[m.label] = given[m.label]
+    return new
+
+
 @lru_cache(maxsize=1024)
-def rearrange_signature(
-    pattern: str, axes: tuple[Axis, ...], sizes: tuple[tuple[str, int], ...] = ()
-) -> RearrangePlan:
+def layout_signature(
+    op: Literal["rearrange", "reduce", "repeat"],
+    pattern: str,
+    axes: tuple[Axis, ...],
+    sizes: tuple[tuple[str, int], ...] = (),
+) -> LayoutPlan:
+    """Plan a single-operand pattern op. Every input atom must appear in the output, except that `reduce` reduces the
+    ones that do not; every output atom must come from the input, except that `repeat` adds the ones that do not."""
     parsed = parse_subscripts(pattern)
     if len(parsed.lhs) != 1:
-        raise SubscriptError(f"rearrange takes exactly one input term, got {len(parsed.lhs)}", pattern)
+        raise SubscriptError(f"{op} takes exactly one input term, got {len(parsed.lhs)}", pattern)
     if parsed.rhs is None:
-        raise SubscriptError("rearrange needs an explicit output: add '->' and the output axes", pattern)
+        raise SubscriptError(f"{op} needs an explicit output: add '->' and the output axes", pattern)
     bound = bind_pattern(parsed, parsed.lhs[0], axes, 0, allow_groups=True)
 
     given = dict(sizes)
@@ -587,21 +631,29 @@ def rearrange_signature(
             split_atoms.append(lab)
         if len(labels) == 1:
             plain[labels[0]] = ax
-    if unused := sorted(set(given) - set(atom_size)):
-        raise SubscriptError(f"sizes were given for {unused}, which do not appear in the input", pattern)
+    new_atoms = _new_atoms(parsed, atom_size, given) if op == "repeat" else {}
+    if unused := sorted(set(given) - set(atom_size) - set(new_atoms)):
+        raise SubscriptError(f"sizes were given for {unused}, which do not appear in the pattern", pattern)
+    known = {**atom_size, **new_atoms}
 
-    items = _output_axes(parsed, parsed.rhs, _ellipsis_labels([bound]), atom_size, allow_groups=True)
+    items = _output_axes(parsed, parsed.rhs, _ellipsis_labels([bound]), known, allow_groups=True)
     out_atoms = [lab for item in items for lab in item.labels]
     _check_no_repeats(out_atoms, pattern)
-    if dropped := [lab for lab in split_atoms if lab not in set(out_atoms)]:
+    kept = set(out_atoms)
+    dropped = [lab for lab in split_atoms if lab not in kept]
+    if dropped and op != "reduce":
         raise SubscriptError(
-            f"input label(s) {dropped} are missing from the output; rearrange cannot drop axes", pattern
+            f"input label(s) {dropped} are missing from the output; {op} cannot drop axes (use `reduce`)", pattern
         )
 
     names = {lab: {ax.name: None} for lab, ax in plain.items() if ax.name is not None}
+    # A piece of a split axis that reuses the axis's name as its label (``h:(h a)``) inherits that name.
+    names.update(
+        {ax.name: {ax.name: None} for ax, labels in zip(axes, bound.labels, strict=True) if ax.name in labels}
+    )
     out_axes: list[Axis] = []
     for item in items:
-        size = math.prod(atom_size[lab] for lab in item.labels)
+        size = math.prod(known[lab] for lab in item.labels)
         if item.name is not None:
             name = item.name
         elif not item.grouped:
@@ -613,30 +665,49 @@ def rearrange_signature(
     _check_unique_names(out_axes, pattern)
 
     position = {lab: i for i, lab in enumerate(split_atoms)}
-    return RearrangePlan(
+    return LayoutPlan(
         split_shape=tuple(atom_size[lab] for lab in split_atoms),
-        perm=tuple(position[lab] for lab in out_atoms),
+        perm=tuple(position[lab] for lab in (*(lab for lab in out_atoms if lab in position), *dropped)),
+        n_reduced=len(dropped),
+        expand_shape=tuple(atom_size.get(lab, 1) for lab in out_atoms),
+        broadcast_shape=tuple(known[lab] for lab in out_atoms),
         output_shape=tuple(ax.size for ax in out_axes),
         output_axes=tuple(out_axes),
     )
 
 
 @filter_jit
-def _rearrange(
+def _apply_layout(
     a: NamedArray,
+    op: Literal["rearrange", "reduce", "repeat"],
     pattern: str,
     sizes: tuple[tuple[str, int], ...],
+    reduction: Reduction | None = None,
     *,
     out_sharding: ShardingLike | None = None,
 ) -> NamedArray:
-    plan = rearrange_signature(pattern, a.axes, sizes)
-    canonical_sharding = resolve_sharding(plan.output_axes, out_sharding, "rearrange")
+    plan = layout_signature(op, pattern, a.axes, sizes)
+    canonical_sharding = resolve_sharding(plan.output_axes, out_sharding, op)
 
     x = a.array
     if x.shape != plan.split_shape:
         x = jnp.reshape(x, plan.split_shape)
     if plan.perm != tuple(range(len(plan.perm))):
         x = jnp.transpose(x, plan.perm)
+    if plan.n_reduced:
+        assert reduction is not None
+        fn = _REDUCTIONS[reduction] if isinstance(reduction, str) else reduction
+        expected = x.shape[: x.ndim - plan.n_reduced]
+        x = jnp.asarray(fn(x, axis=tuple(range(x.ndim - plan.n_reduced, x.ndim))))
+        if x.shape != expected:
+            raise ValueError(
+                f"reduction {reduction!r} must remove exactly the axes it is given: expected shape {expected}, "
+                f"got {x.shape}"
+            )
+    if x.shape != plan.expand_shape:
+        x = jnp.reshape(x, plan.expand_shape)
+    if plan.expand_shape != plan.broadcast_shape:
+        x = jnp.broadcast_to(x, plan.broadcast_shape)
     if x.shape != plan.output_shape or canonical_sharding is not None:
         x = jnp.reshape(x, plan.output_shape, out_sharding=canonical_sharding)
     return array(x, plan.output_axes)
@@ -653,8 +724,8 @@ def rearrange(
     """Transpose, split, merge, rename and add or remove size-1 axes in one step.
 
     Every label of the input must appear exactly once in the output: `rearrange` never changes the data, only its
-    layout. See the module docstring for the pattern language. Sizes of the pieces of a split axis are given as keyword
-    arguments (all but one; the last is inferred).
+    layout (use `reduce` to drop axes and `repeat` to add them). See `ainmax.einops` for the pattern language. Sizes
+    of the pieces of a split axis are given as keyword arguments (all but one; the last is inferred).
 
     Examples::
 
@@ -669,6 +740,8 @@ def rearrange(
         # split the axis called `t` into two anonymous pieces, then name them
         rearrange(U, "t:(even two) ... -> ... even two", two=2)
         rearrange(U, "t:(a b) ... -> block:a cell:b ...", b=2)
+        # a piece labelled like the axis it came from keeps its name
+        rearrange(U, "t:(t two) ... -> t ... two", two=2)
 
         # flatten all trailing axes; add and remove size-1 axes
         rearrange(x, "b ... -> b (...)")
@@ -676,8 +749,75 @@ def rearrange(
         rearrange(x, "a () b -> a b")
     """
     named = ensure_named("rearrange", array)
-    normalized = tuple(sorted((label, _as_size(label, size)) for label, size in sizes.items()))
-    return _rearrange(named, pattern, normalized, out_sharding=out_sharding)
+    return _apply_layout(named, "rearrange", pattern, _normalize_sizes(sizes), out_sharding=out_sharding)
+
+
+def reduce(
+    array: NamedArrayLike,
+    pattern: str,
+    reduction: Reduction,
+    /,
+    *,
+    out_sharding: ShardingLike | None = None,
+    **sizes: int,
+) -> NamedArray:
+    """`rearrange` that reduces every input label missing from the output, instead of raising.
+
+    Axes can be split, merged, reordered and renamed exactly as in `rearrange`; the pieces left out of the output are
+    then reduced with `reduction`. That is one of ``"sum"``, ``"mean"``, ``"prod"``, ``"max"``, ``"min"``, ``"any"``,
+    ``"all"`` (the `jax.numpy` function of that name), or any callable with their signature, called as
+    ``reduction(x, axis=tuple_of_ints)``. The result dtype is the reduction's (``"mean"`` of integers is a float).
+
+    Examples::
+
+        # reduce named axes away; '...' reduces everything it covers
+        reduce(x, "batch time feature -> batch feature", "mean")
+        reduce(x, "batch ... -> batch", "sum")
+
+        # keep reduced axes as size 1
+        reduce(x, "batch time feature -> batch () feature", "mean")
+
+        # 2x2 max-pooling of anonymous (h, w, c) axes, and of named ones (the pooled axes keep their names)
+        reduce(img, "(h a) (w b) c -> h w c", "max", a=2, b=2)
+        reduce(img, "height:(height a) width:(width b) c -> height width c", "max", a=2, b=2)
+    """
+    named = ensure_named("reduce", array)
+    if isinstance(reduction, str):
+        if reduction not in _REDUCTIONS:
+            raise ValueError(f"unknown reduction {reduction!r}; expected one of {sorted(_REDUCTIONS)} or a callable")
+    elif not callable(reduction):
+        raise TypeError(f"reduction must be a string or a callable, got {type(reduction).__name__}")
+    return _apply_layout(named, "reduce", pattern, _normalize_sizes(sizes), reduction, out_sharding=out_sharding)
+
+
+def repeat(
+    array: NamedArrayLike,
+    pattern: str,
+    /,
+    *,
+    out_sharding: ShardingLike | None = None,
+    **sizes: int,
+) -> NamedArray:
+    """`rearrange` that adds every output label missing from the input as a new axis, repeating the data along it.
+
+    The size of each new label must be given as a keyword argument. A new label is an anonymous axis unless named with
+    ``name:label``; inside a group it repeats elements (``(w r)``, like `numpy.repeat`) or tiles them (``(r w)``, like
+    `numpy.tile`).
+
+    Examples::
+
+        repeat(x, "h w -> h w c", c=3)                # new anonymous axis
+        repeat(x, "h w -> batch:b h w", b=8)          # new axis named `batch`
+        repeat(x, "h w -> h w:(w r)", r=2)            # repeat each element of `w` twice
+        repeat(x, "h w -> h w:(r w)", r=2)            # tile `w` twice
+        repeat(x, "h w -> h:(h a) w:(w b)", a=2, b=2)  # nearest-neighbour upsampling
+    """
+    named = ensure_named("repeat", array)
+    return _apply_layout(named, "repeat", pattern, _normalize_sizes(sizes), out_sharding=out_sharding)
+
+
+def _normalize_sizes(sizes: Mapping[str, object]) -> tuple[tuple[str, int], ...]:
+    return tuple(sorted((label, _as_size(label, size)) for label, size in sizes.items()))
 
 
 def _as_size(label: str, size: object) -> int:
