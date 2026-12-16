@@ -10,8 +10,6 @@ from ainmax.feidhm import arange, array, full, ones, reshape
 from util import make_named as _make_named, tol_for as _tol_for
 
 
-jax.config.update("jax_enable_x64", True)
-
 FLOAT_DTYPES = (jnp.float32, jnp.float64)
 INT_DTYPES = (jnp.int32, jnp.int64)
 BOOL_DTYPES = (jnp.bool_,)
