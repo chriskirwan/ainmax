@@ -3,8 +3,10 @@ from typing import Any
 import ainmax as anx
 import pytest
 from ainmax._src.typing import (
+    _AxisToken,
     _make_dtype,
     _make_named_array_type,
+    _NameRef,
     _validate_ordered,
     _validate_unordered,
     Complex,
@@ -16,12 +18,25 @@ from ainmax._src.typing import (
 )
 from ainmax.feidhm import ones
 from beartype import beartype
-from jaxtyping import jaxtyped, TypeCheckError
+from jaxtyping import AnnotationError, jaxtyped, TypeCheckError
 
 
 def instance_of(obj: object, annotation: Any) -> bool:
     """`isinstance` for jaxtyping-style annotations (which type checkers model as `Annotated`, not a class)."""
     return isinstance(obj, annotation)
+
+
+def literal_tokens(spec: NamedAxisSpec) -> list[_AxisToken]:
+    """The spec's tokens, asserting that none is a name reference."""
+    assert all(isinstance(t, _AxisToken) for t in spec.tokens)
+    return [t for t in spec.tokens if isinstance(t, _AxisToken)]
+
+
+def name_ref(spec: NamedAxisSpec, i: int) -> _NameRef:
+    """The spec's ``i``-th token, asserting that it is a name reference."""
+    token = spec.tokens[i]
+    assert isinstance(token, _NameRef)
+    return token
 
 
 @pytest.fixture
@@ -49,7 +64,7 @@ class TestNamedAxisSpecGrammar:
     def test_unordered_open(self):
         spec = NamedAxisSpec("{a b:3}")
         assert not spec.ordered
-        names = [t.name for t in spec.tokens]
+        names = [t.name for t in literal_tokens(spec)]
         sizes = [t.size for t in spec.tokens]
         assert names == ["a", "b"]
         assert sizes == [None, 3]
@@ -67,7 +82,7 @@ class TestNamedAxisSpecGrammar:
         assert spec.ordered
         assert not spec.leading_extra
         assert not spec.trailing_extra
-        assert [t.name for t in spec.tokens] == ["a", None, "b"]
+        assert [t.name for t in literal_tokens(spec)] == ["a", None, "b"]
         assert spec.tokens[2].size == 4
         assert "ordered, exact" in spec.describe()
 
@@ -76,7 +91,7 @@ class TestNamedAxisSpecGrammar:
         assert spec.ordered
         assert spec.leading_extra
         assert not spec.trailing_extra
-        assert [t.name for t in spec.tokens] == ["a", "b"]
+        assert [t.name for t in literal_tokens(spec)] == ["a", "b"]
         assert "end with" in spec.describe()
 
     def test_ordered_prefix(self):
@@ -84,7 +99,7 @@ class TestNamedAxisSpecGrammar:
         assert spec.ordered
         assert not spec.leading_extra
         assert spec.trailing_extra
-        assert [t.name for t in spec.tokens] == ["a", "b"]
+        assert [t.name for t in literal_tokens(spec)] == ["a", "b"]
         assert "start with" in spec.describe()
 
     def test_braced_wildcard_is_dtype_only_wildcard(self):
@@ -127,7 +142,7 @@ class TestNamedAxisSpecGrammar:
 
     def test_bare_digit_token_is_shorthand_for_anonymous_axis_with_size(self):
         spec = NamedAxisSpec("x y 3")
-        assert [t.name for t in spec.tokens] == ["x", "y", None]
+        assert [t.name for t in literal_tokens(spec)] == ["x", "y", None]
         assert [t.size for t in spec.tokens] == [None, None, 3]
         assert spec.tokens[2] == NamedAxisSpec("x y _:3").tokens[2]
 
@@ -446,7 +461,7 @@ class TestBracedGroupsInOrderedSpecs:
     def test_suffix_group_parses(self):
         spec = NamedAxisSpec("... {a b}")
         assert spec.ordered and spec.leading_extra and not spec.trailing_extra
-        assert [t.name for t in spec.tokens] == ["a", "b"]
+        assert [t.name for t in literal_tokens(spec)] == ["a", "b"]
         assert spec.width == 2
         assert "end with {a b}" in spec.describe()
 
@@ -555,3 +570,304 @@ class TestSymbolicSizes:
         _validate_ordered((anx.Axis(4, None),), spec)
         with pytest.raises(NamedArrayAxisError):
             _validate_ordered((anx.Axis(5, None),), spec)
+
+
+class _Group:
+    """Stand-in for a library object that carries user-chosen axis names."""
+
+    def __init__(self, matrix_axes):
+        self.matrix_axes = matrix_axes
+
+
+def _check(spec: str, arr, **arguments) -> bool:
+    """`isinstance` against ``Float[NamedArray, spec]`` inside a memo that holds ``arguments`` as call arguments."""
+    from jaxtyping._storage import pop_shape_memo, push_shape_memo
+
+    push_shape_memo(arguments)
+    try:
+        return instance_of(arr, Float[anx.NamedArray, spec])
+    finally:
+        pop_shape_memo()
+
+
+class TestNameRefGrammar:
+    def test_ordered_reference_parses(self):
+        spec = NamedAxisSpec("... $self.matrix_axes[0] b")
+        assert spec.ordered and spec.leading_extra and spec.has_refs
+        assert spec.width is None
+        assert name_ref(spec, 0).argument == "self"
+        assert name_ref(spec, 0).steps == ("matrix_axes", 0)
+        assert spec.describe() == "ordered axes that end with $self.matrix_axes[0] b"
+
+    def test_reference_with_size(self):
+        assert NamedAxisSpec("$x:3").tokens[0].size == 3
+        assert NamedAxisSpec("$x:N").tokens[0].size == "N"
+        assert NamedAxisSpec("$x:*").tokens[0].size is None
+
+    def test_negative_index(self):
+        assert name_ref(NamedAxisSpec("$x.axes[-1]"), 0).steps == ("axes", -1)
+
+    def test_single_braced_reference_is_unordered(self):
+        spec = NamedAxisSpec("{$u.group.event_axes}")
+        assert not spec.ordered and spec.has_refs
+
+    def test_single_member_reference_group_stays_a_group(self):
+        assert NamedAxisSpec("x {$a}") != NamedAxisSpec("x $a")
+
+    def test_group_equality_is_order_insensitive_with_references(self):
+        assert NamedAxisSpec("x {$a b}") == NamedAxisSpec("x {b $a}")
+
+    def test_literal_spec_has_no_refs(self):
+        spec = NamedAxisSpec("a b")
+        assert not spec.has_refs and spec.width == 2
+
+    @pytest.mark.parametrize("bad", ["$", "$1x", "$x.", "$x[a]", "$x..y", "$x[0", "$x(y)", "$x:0", "$x:3.0"])
+    def test_invalid_references(self, bad):
+        with pytest.raises(ValueError, match="Invalid"):
+            NamedAxisSpec(bad)
+
+    def test_references_rejected_for_plain_arrays(self):
+        import jax.numpy as jnp
+
+        with pytest.raises(TypeError, match="only valid for NamedArray"):
+            Float[jnp.ndarray, "$x"]
+
+    def test_annotation_is_cached_on_raw_spec(self):
+        assert Float[anx.NamedArray, "... $self.axes"] is Float[anx.NamedArray, "... $self.axes"]
+
+
+class TestNameRefResolution:
+    c, d, t = anx.Axis(3, "c"), anx.Axis(4, "d"), anx.Axis(2, "t")
+
+    def test_str_reference(self):
+        arr = ones((self.c, self.d), dtype="float32")
+        assert _check("$x $y", arr, x="c", y="d")
+        assert not _check("$x $y", arr, x="d", y="c")
+
+    def test_str_reference_with_size(self):
+        arr = ones((self.c,), dtype="float32")
+        assert _check("$x:3", arr, x="c")
+        assert not _check("$x:4", arr, x="c")
+
+    def test_axis_reference_checks_size(self):
+        arr = ones((self.c,), dtype="float32")
+        assert _check("$x", arr, x=self.c)
+        assert not _check("$x", arr, x=anx.Axis(5, "c"))
+
+    def test_sequence_reference_is_adjacent_in_ordered_spec(self):
+        arr = ones((self.t, self.c, self.d), dtype="float32")
+        assert _check("... $g.matrix_axes", arr, g=_Group((self.c, self.d)))
+        assert not _check("... $g.matrix_axes", arr, g=_Group((self.d, self.c)))
+        assert _check("t $g.matrix_axes", arr, g=_Group(("c", "d")))
+
+    def test_sequence_reference_in_group_is_any_order(self):
+        arr = ones((self.t, self.d, self.c), dtype="float32")
+        assert _check("... {$g.matrix_axes}", arr, g=_Group((self.c, self.d)))
+        assert _check("t {$g.matrix_axes}", arr, g=_Group(("c", "d")))
+        assert not _check("{$g.matrix_axes} t", arr, g=_Group(("c", "d")))
+
+    def test_subscripted_references_in_group(self):
+        arr = ones((self.d, self.c), dtype="float32")
+        assert _check("{$g.matrix_axes[0] $g.matrix_axes[1]}", arr, g=_Group(("c", "d")))
+        assert _check("{$g.matrix_axes[-1]}", arr, g=_Group(("c", "d")))
+        assert not _check("{$g.matrix_axes[0]}", arr, g=_Group(("x", "d")))
+
+    def test_unordered_reference_with_literal(self):
+        arr = ones((self.t, self.c, self.d), dtype="float32")
+        assert _check("{t $g.matrix_axes}", arr, g=_Group((self.c, self.d)))
+
+    def test_empty_sequence_reference(self):
+        arr = ones((self.t,), dtype="float32")
+        assert _check("t $x", arr, x=())
+        assert _check("t {$x}", arr, x=())
+
+    def test_failure_message_shows_resolved_spec(self, memo):
+        spec = NamedAxisSpec("... $x")
+        resolved, _ = spec.resolve({"x": ("c", "d")})
+        assert resolved == NamedAxisSpec("... c d")
+        with pytest.raises(NamedArrayAxisError, match=r"resolved to '\.\.\. c d'"):
+            _validate_ordered((self.d, self.c), resolved)
+
+
+class TestNameRefSizeBinding:
+    def test_resolved_names_bind_like_literal_names(self):
+        a3, a4 = ones((anx.Axis(3, "c"),), dtype="float32"), ones((anx.Axis(4, "c"),), dtype="float32")
+        f_c = Float[anx.NamedArray, "c"]
+
+        @jaxtyped(typechecker=beartype)
+        def f(names: Any, x: Float[anx.NamedArray, "$names"], y: f_c):
+            pass
+
+        f(("c",), a3, a3)
+        with pytest.raises(TypeCheckError):
+            f(("c",), a3, a4)
+
+    def test_symbolic_size_on_axis_reference_binds(self):
+        c = anx.Axis(3, "c")
+
+        @jaxtyped(typechecker=beartype)
+        def f(ax: Any, x: Float[anx.NamedArray, "$ax:N"], y: Float[anx.NamedArray, "_:N"]):
+            pass
+
+        f(c, ones((c,), dtype="float32"), ones((anx.Axis(3, None),), dtype="float32"))
+        with pytest.raises(TypeCheckError):
+            f(c, ones((c,), dtype="float32"), ones((anx.Axis(5, None),), dtype="float32"))
+
+    def test_symbolic_size_on_str_reference_binds(self):
+        @jaxtyped(typechecker=beartype)
+        def f(name: str, x: Float[anx.NamedArray, "$name:N"], y: Float[anx.NamedArray, "_:N"]):
+            pass
+
+        f("c", ones((anx.Axis(3, "c"),), dtype="float32"), ones((anx.Axis(3, None),), dtype="float32"))
+        with pytest.raises(TypeCheckError):
+            f("c", ones((anx.Axis(3, "c"),), dtype="float32"), ones((anx.Axis(4, None),), dtype="float32"))
+
+
+class _SUN:
+    def __init__(self, matrix_axes):
+        self.matrix_axes = matrix_axes
+
+    @jaxtyped(typechecker=beartype)
+    def compose(
+        self, x: Complex[anx.NamedArray, "... {$self.matrix_axes[0] $self.matrix_axes[1]}"]
+    ) -> Complex[anx.NamedArray, "... {$self.matrix_axes}"]:
+        assert instance_of(x, Complex[anx.NamedArray, "... {$self.matrix_axes}"])
+        return x
+
+
+class TestNameRefEndToEnd:
+    c, d, t = anx.Axis(3, "c"), anx.Axis(3, "d"), anx.Axis(2, "t")
+
+    def test_method_on_self(self):
+        group = _SUN((self.c, self.d))
+        group.compose(ones((self.t, self.d, self.c), dtype="csingle"))
+        with pytest.raises(TypeCheckError):
+            group.compose(ones((self.t, self.c, anx.Axis(3, "e")), dtype="csingle"))
+        with pytest.raises(TypeCheckError):
+            group.compose(ones((self.t, anx.Axis(4, "c"), self.d), dtype="csingle"))
+
+    def test_same_annotation_different_instances(self):
+        e, f = anx.Axis(2, "e"), anx.Axis(2, "f")
+        _SUN((self.c, self.d)).compose(ones((self.c, self.d), dtype="csingle"))
+        _SUN((e, f)).compose(ones((e, f), dtype="csingle"))
+
+    def test_return_annotation(self):
+        class Bad(_SUN):
+            @jaxtyped(typechecker=beartype)
+            def compose(self, x: Complex[anx.NamedArray, "..."]) -> Complex[anx.NamedArray, "... $self.matrix_axes"]:
+                return x
+
+        with pytest.raises(TypeCheckError, match="return value"):
+            Bad(("c", "d")).compose(ones((self.d, self.c), dtype="csingle"))
+
+    def test_free_function(self):
+        @jaxtyped(typechecker=beartype)
+        def gauge_transform(u: Any, g: Complex[anx.NamedArray, "{$u.matrix_axes}"]):
+            pass
+
+        gauge_transform(_Group(("c", "d")), ones((self.t, self.c, self.d), dtype="csingle"))
+        with pytest.raises(TypeCheckError):
+            gauge_transform(_Group(("c", "e")), ones((self.t, self.c, self.d), dtype="csingle"))
+
+    def test_eqx_module_fields(self):
+        import equinox as eqx
+
+        @jaxtyped(typechecker=beartype)
+        class GaugeField(eqx.Module):
+            links: Complex[anx.NamedArray, "{$spatial $group.matrix_axes}"]
+            spatial: tuple
+            group: Any
+
+        group = _Group((self.c, self.d))
+        GaugeField(ones((self.t, self.c, self.d), dtype="csingle"), ("t",), group)
+        with pytest.raises(TypeCheckError):
+            GaugeField(ones((self.t, self.c, self.d), dtype="csingle"), ("x",), group)
+
+    def test_dataclass_fields(self):
+        from dataclasses import dataclass
+
+        @jaxtyped(typechecker=beartype)
+        @dataclass
+        class Field:
+            values: Float[anx.NamedArray, "$axis"]
+            axis: Any
+
+        Field(ones((self.c,), dtype="float32"), self.c)
+        with pytest.raises(TypeCheckError):
+            Field(ones((self.c,), dtype="float32"), self.d)
+
+    def test_under_jit(self):
+        import jax
+
+        group = _SUN(("c", "d"))
+        out = jax.jit(group.compose)(ones((self.c, self.d), dtype="csingle"))
+        assert out.axes == (self.c, self.d)
+        with pytest.raises(TypeCheckError):
+            jax.jit(group.compose)(ones((self.c, self.t), dtype="csingle"))
+
+
+class TestNameRefErrors:
+    arr = ones((anx.Axis(3, "c"),), dtype="float32")
+
+    def test_outside_jaxtyped(self):
+        with pytest.raises(AnnotationError, match="need the arguments of a `@jaxtyped` call"):
+            instance_of(self.arr, Float[anx.NamedArray, "$x"])
+
+    def test_in_bare_jaxtyped_context(self, memo):
+        with pytest.raises(AnnotationError, match="need the arguments of a `@jaxtyped` call"):
+            instance_of(self.arr, Float[anx.NamedArray, "$x"])
+
+    def test_literal_spec_unaffected_outside_jaxtyped(self):
+        assert instance_of(self.arr, Float[anx.NamedArray, "c"])
+
+    def test_unknown_argument(self):
+        with pytest.raises(AnnotationError, match=r"'\$y'.*no argument 'y'"):
+            _check("$y", self.arr, x="c")
+
+    def test_missing_attribute(self):
+        with pytest.raises(AnnotationError, match=r"'\$g\.axes'.*\.axes failed on a _Group"):
+            _check("$g.axes", self.arr, g=_Group(("c",)))
+
+    def test_bad_subscript(self):
+        with pytest.raises(AnnotationError, match=r"\[5\] failed on a tuple"):
+            _check("$x[5]", self.arr, x=("c",))
+        with pytest.raises(AnnotationError, match=r"\[0\] failed on a int"):
+            _check("$x[0]", self.arr, x=3)
+
+    @pytest.mark.parametrize("value", [3, None, ("c", 3), {"c": 3}])
+    def test_wrong_value_type(self, value):
+        with pytest.raises(AnnotationError, match="must resolve to an Axis, a str or a sequence"):
+            _check("$x", self.arr, x=value)
+
+    def test_invalid_axis_name(self):
+        with pytest.raises(AnnotationError, match="invalid axis name"):
+            _check("$x", self.arr, x="1bad")
+
+    def test_anonymous_axis(self):
+        with pytest.raises(AnnotationError, match="anonymous axis"):
+            _check("$x", self.arr, x=anx.Axis(3))
+
+    def test_contradictory_size(self):
+        with pytest.raises(AnnotationError, match="requires size 4"):
+            _check("$x:4", self.arr, x=anx.Axis(3, "c"))
+
+    def test_duplicate_after_resolution(self):
+        with pytest.raises(AnnotationError, match="names an axis twice"):
+            _check("{c $x}", self.arr, x="c")
+
+    @pytest.mark.parametrize("memo_fn", [None, lambda: ({}, {}, {}), lambda: ({}, {}, {}, None)])
+    def test_jaxtyping_internals_unavailable(self, monkeypatch, memo_fn):
+        import ainmax._src.typing as typing_mod
+
+        monkeypatch.setattr(typing_mod, "_get_shape_memo", memo_fn)
+        with pytest.raises(AnnotationError, match="installed jaxtyping does not expose"):
+            _check("$x", self.arr, x="c")
+        assert instance_of(self.arr, Float[anx.NamedArray, "c"])
+
+    def test_error_propagates_through_jaxtyped(self):
+        @jaxtyped(typechecker=beartype)
+        def f(x: Float[anx.NamedArray, "$missing"]):
+            pass
+
+        with pytest.raises(AnnotationError, match="no argument 'missing'"):
+            f(self.arr)
