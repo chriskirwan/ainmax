@@ -11,6 +11,8 @@ from ainmax._src.einops import (
     GroupSubscript,
     parse_subscripts,
     rearrange,
+    reduce,
+    repeat,
     SubscriptError,
 )
 from ainmax.feidhm import arange, array, ones
@@ -37,9 +39,12 @@ def _spec_of(x: NamedArray) -> P:
 
 
 class TestPublicApi:
-    def test_einops_module_and_feidhm_export_the_same_functions(self):
+    def test_einops_module_exports_the_implementations(self):
+        assert einops.__all__ == ["einsum", "rearrange", "reduce", "repeat"]
         assert einops.einsum is einsum
         assert einops.rearrange is rearrange
+        assert einops.reduce is reduce
+        assert einops.repeat is repeat
 
 
 class TestParseSubscripts:
@@ -420,6 +425,26 @@ class TestRearrange:
         assert result.axes == (x, Axis(3, "block"), Axis(2, "cell"))
         _assert_close(result.array, a.array.reshape(3, 2, 4).transpose(2, 0, 1))
 
+    def test_split_piece_labelled_like_its_axis_inherits_the_name(self):
+        t, x = Axis(6, "t"), Axis(4, "x")
+        a = _iota(t, x)
+
+        kept = rearrange(a, "t:(t two) x -> x t two", two=2)
+        tail = rearrange(a, "t:(two t) x -> t x two", two=2)
+        renamed = rearrange(a, "t:(t two) x -> x time:t two", two=2)
+
+        assert kept.axes == (x, Axis(3, "t"), Axis(2))
+        _assert_close(kept.array, a.array.reshape(3, 2, 4).transpose(2, 0, 1))
+        assert tail.axes == (Axis(3, "t"), x, Axis(2))
+        _assert_close(tail.array, a.array.reshape(2, 3, 4).transpose(1, 2, 0))
+        assert renamed.axes == (x, Axis(3, "time"), Axis(2))
+
+    def test_inherited_piece_name_is_dropped_when_merged_into_a_group(self):
+        t = Axis(6, "t")
+        a = _iota(t)
+
+        assert rearrange(a, "t:(t two) -> (two t)", two=2).axes == (Axis(6),)
+
     def test_split_anonymous_axis_with_all_sizes_given(self):
         a = _iota(Axis(12))
 
@@ -528,9 +553,10 @@ class TestRearrange:
         [
             ("x y, x -> x y", {}, "exactly one input term, got 2"),
             ("x y", {}, "needs an explicit output"),
-            ("x y -> x", {}, r"missing from the output; rearrange cannot drop axes"),
+            ("x y -> x", {}, r"missing from the output; rearrange cannot drop axes \(use `reduce`\)"),
             ("x y -> x y y", {}, "label 'y' appears twice in the output"),
             ("x y -> x y z", {}, "output label 'z' does not appear in any input"),
+            ("x y -> x y z", {"z": 2}, r"sizes were given for \['z'\]"),
             ("x:(a b c) y -> a b c y", {"c": 2}, "cannot infer the sizes"),
             ("x:(a b) y -> a b y", {"b": 4}, "6 is not divisible by 4"),
             ("x:(a b) y -> a b y", {"a": 2, "b": 2}, "multiply to 4 but axis x=6"),
@@ -538,6 +564,8 @@ class TestRearrange:
             ("x:(a ...) y -> a y", {}, "not allowed inside an input group"),
             ("x y -> x y:x", {}, "label 'x' appears twice in the output"),
             ("x y -> x x:y", {}, r"output axis names are not unique: \['x'\]"),
+            ("x:(x b) y -> x y b:x", {"b": 2}, "label 'x' appears twice in the output"),
+            ("x:(x b) y -> x x:b y", {"b": 2}, r"output axis names are not unique: \['x'\]"),
         ],
     )
     def test_invalid_patterns_raise(self, pattern, sizes, match):
@@ -553,3 +581,261 @@ class TestRearrange:
             rearrange(a, "x:(a b) -> a b", b=2.0)  # ty: ignore[invalid-argument-type]
         with pytest.raises(ValueError, match="size of 'b' must be positive, got 0"):
             rearrange(a, "x:(a b) -> a b", b=0)
+
+
+class TestReduce:
+    @pytest.mark.parametrize("reduction", ["sum", "mean", "prod", "max", "min"])
+    def test_named_axis_matches_jnp_reduction(self, reduction):
+        x, y = Axis(2, "x"), Axis(3, "y")
+        a = _named_rand(0, x, y)
+
+        result = reduce(a, "x y -> y", reduction)
+
+        assert result.axes == (y,)
+        _assert_close(result.array, getattr(jnp, reduction)(a.array, axis=0))
+
+    @pytest.mark.parametrize("reduction", ["any", "all"])
+    def test_boolean_reductions(self, reduction):
+        a = array(jnp.array([[True, False], [True, True]]), (Axis(2, "x"), Axis(2, "y")))
+
+        result = reduce(a, "x y -> x", reduction)
+
+        assert result.axes == (Axis(2, "x"),)
+        assert jnp.array_equal(result.array, getattr(jnp, reduction)(a.array, axis=1))
+
+    def test_ellipsis_left_out_of_output_reduces_everything_it_covers(self):
+        b, h, w = Axis(2, "b"), Axis(3, "h"), Axis(4, "w")
+        a = _iota(b, h, w)
+
+        result = reduce(a, "b ... -> b", "sum")
+
+        assert result.axes == (b,)
+        _assert_close(result.array, a.array.sum(axis=(1, 2)))
+
+    def test_output_order_is_followed_and_size_one_axes_keep_reduced_dims(self):
+        x, y, z = Axis(2, "x"), Axis(3, "y"), Axis(4, "z")
+        a = _iota(x, y, z)
+
+        result = reduce(a, "x y z -> z () x", "mean")
+
+        assert result.axes == (z, Axis(1), x)
+        _assert_close(result.array, a.array.mean(axis=1).T[:, None, :])
+
+    def test_max_pools_anonymous_axes(self):
+        a = _iota(Axis(4), Axis(6), Axis(2))
+
+        result = reduce(a, "(h p) (w q) c -> h w c", "max", p=2, q=3)
+
+        assert result.axes == (Axis(2), Axis(2), Axis(2))
+        _assert_close(result.array, a.array.reshape(2, 2, 2, 3, 2).max(axis=(1, 3)))
+
+    def test_pools_named_axes_and_pieces_keep_their_names(self):
+        h, w = Axis(4, "h"), Axis(6, "w")
+        a = _iota(h, w)
+
+        result = reduce(a, "h:(h p) w:(w q) -> h w", "mean", p=2, q=3)
+
+        assert result.axes == (Axis(2, "h"), Axis(2, "w"))
+        _assert_close(result.array, a.array.reshape(2, 2, 2, 3).mean(axis=(1, 3)))
+
+    def test_nothing_to_reduce_behaves_like_rearrange(self):
+        x, y = Axis(2, "x"), Axis(3, "y")
+        a = _iota(x, y)
+
+        result = reduce(a, "x y -> y x", "sum")
+
+        assert result.axes == (y, x)
+        _assert_close(result.array, a.array.T)
+
+    def test_callable_reduction_receives_trailing_axes(self):
+        x, y, z = Axis(2, "x"), Axis(3, "y"), Axis(4, "z")
+        a = _named_rand(1, x, y, z)
+        seen = []
+
+        def norm(v, axis):
+            seen.append(axis)
+            return jnp.linalg.norm(v, axis=axis)
+
+        result = reduce(a, "x y z -> y", norm)
+
+        assert seen == [(1, 2)]
+        assert result.axes == (y,)
+        _assert_close(result.array, jnp.linalg.norm(a.array.transpose(1, 0, 2), axis=(1, 2)))
+
+    def test_mean_of_integers_follows_jnp_dtype(self):
+        a = arange(Axis(6, "x"), dtype=jnp.int32)
+
+        assert reduce(a, "x -> ", "sum").dtype == jnp.sum(a.array).dtype
+        assert reduce(a, "x -> ", "mean").dtype == jnp.mean(a.array).dtype
+
+    def test_composes_with_jit_and_grad(self):
+        x, y = Axis(2, "x"), Axis(3, "y")
+        a = _named_rand(2, x, y)
+
+        result = jax.jit(lambda v: reduce(v, "x y -> y", "sum"))(a)
+        grad = jax.grad(lambda v: reduce(v, "x y -> y", "sum").array.sum())(a)
+
+        assert result.axes == (y,)
+        _assert_close(result.array, a.array.sum(axis=0))
+        assert grad.axes == (x, y)
+        _assert_close(grad.array, jnp.ones((2, 3)))
+
+    def test_out_sharding_is_applied_inside_a_mesh(self, mesh_1d):
+        x, y = Axis(2 * mesh_1d.size, "x"), Axis(3, "y")
+        a = _iota(x, y)
+
+        with jax.set_mesh(mesh_1d):
+            result = reduce(a, "x y -> x", "sum", out_sharding=P("x"))
+
+        assert result.axes == (x,)
+        assert _spec_of(result) == P("x")
+        _assert_close(result.array, a.array.sum(axis=1))
+
+    def test_non_namedarray_operand_raises_type_error(self):
+        with pytest.raises(TypeError, match="reduce"):
+            reduce(object(), "a -> ", "sum")  # ty: ignore[invalid-argument-type]
+
+    def test_invalid_reductions_raise(self):
+        a = _iota(Axis(2, "x"), Axis(3, "y"))
+
+        with pytest.raises(ValueError, match="unknown reduction 'median'"):
+            reduce(a, "x y -> x", "median")  # ty: ignore[invalid-argument-type]
+        with pytest.raises(TypeError, match="reduction must be a string or a callable, got int"):
+            reduce(a, "x y -> x", 3)  # ty: ignore[invalid-argument-type]
+        with pytest.raises(ValueError, match=r"must remove exactly the axes it is given: expected shape \(2,\)"):
+            reduce(a, "x y -> x", lambda v, axis: v)
+
+    @pytest.mark.parametrize(
+        "pattern,sizes,match",
+        [
+            ("x y", {}, "reduce needs an explicit output"),
+            ("x y, x -> x", {}, "reduce takes exactly one input term, got 2"),
+            ("x y -> x z", {}, "output label 'z' does not appear in any input"),
+            ("x:(a b) y -> a", {}, "cannot infer the sizes"),
+            ("x y -> x", {"q": 2}, r"sizes were given for \['q'\]"),
+        ],
+    )
+    def test_invalid_patterns_raise(self, pattern, sizes, match):
+        a = _iota(Axis(6, "x"), Axis(3, "y"))
+
+        with pytest.raises(ValueError, match=match):
+            reduce(a, pattern, "sum", **sizes)
+
+
+class TestRepeat:
+    def test_new_axis_is_anonymous_unless_named(self):
+        x, y = Axis(2, "x"), Axis(3, "y")
+        a = _iota(x, y)
+
+        anonymous = repeat(a, "x y -> x y c", c=4)
+        named = repeat(a, "x y -> batch:b x y", b=5)
+
+        assert anonymous.axes == (x, y, Axis(4))
+        _assert_close(anonymous.array, jnp.broadcast_to(a.array[:, :, None], (2, 3, 4)))
+        assert named.axes == (Axis(5, "batch"), x, y)
+        _assert_close(named.array, jnp.broadcast_to(a.array, (5, 2, 3)))
+
+    def test_group_repeats_or_tiles_depending_on_order(self):
+        x, w = Axis(2, "x"), Axis(3, "w")
+        a = _iota(x, w)
+
+        repeated = repeat(a, "x w -> x w:(w r)", r=2)
+        tiled = repeat(a, "x w -> x w:(r w)", r=2)
+
+        assert repeated.axes == tiled.axes == (x, Axis(6, "w"))
+        _assert_close(repeated.array, jnp.repeat(a.array, 2, axis=1))
+        _assert_close(tiled.array, jnp.tile(a.array, (1, 2)))
+
+    def test_nearest_neighbour_upsampling_of_anonymous_axes(self):
+        a = _iota(Axis(2), Axis(3))
+
+        result = repeat(a, "h w -> (h p) (w q)", p=2, q=2)
+
+        assert result.axes == (Axis(4), Axis(6))
+        _assert_close(result.array, jnp.repeat(jnp.repeat(a.array, 2, axis=0), 2, axis=1))
+
+    def test_upsampling_named_axes_keeps_their_names(self):
+        h, w = Axis(2, "h"), Axis(3, "w")
+        a = _iota(h, w)
+
+        result = repeat(a, "h w -> h:(h p) w:(w q)", p=2, q=2)
+
+        assert result.axes == (Axis(4, "h"), Axis(6, "w"))
+        _assert_close(result.array, jnp.repeat(jnp.repeat(a.array, 2, axis=0), 2, axis=1))
+
+    def test_can_also_rearrange_and_split_the_input(self):
+        t, x = Axis(6, "t"), Axis(2, "x")
+        a = _iota(t, x)
+
+        result = repeat(a, "t:(blk two) x -> x copy:c block:blk cell:two", two=2, c=3)
+
+        expected = jnp.broadcast_to(a.array.reshape(3, 2, 2).transpose(2, 0, 1)[:, None], (2, 3, 3, 2))
+        assert result.axes == (x, Axis(3, "copy"), Axis(3, "block"), Axis(2, "cell"))
+        _assert_close(result.array, expected)
+
+    def test_without_new_axes_behaves_like_rearrange(self):
+        x, y = Axis(2, "x"), Axis(3, "y")
+        a = _iota(x, y)
+
+        result = repeat(a, "x y -> y x")
+
+        assert result.axes == (y, x)
+        _assert_close(result.array, a.array.T)
+
+    def test_preserves_dtype(self):
+        a = arange(Axis(3, "x"), dtype=jnp.int16)
+
+        result = repeat(a, "x -> x r", r=2)
+
+        assert result.dtype == jnp.int16
+        assert jnp.array_equal(result.array, jnp.repeat(jnp.arange(3, dtype=jnp.int16)[:, None], 2, axis=1))
+
+    def test_composes_with_jit_and_grad(self):
+        x = Axis(3, "x")
+        a = _named_rand(3, x)
+
+        result = jax.jit(lambda v: repeat(v, "x -> r x", r=4))(a)
+        grad = jax.grad(lambda v: repeat(v, "x -> r x", r=4).array.sum())(a)
+
+        assert result.axes == (Axis(4), x)
+        _assert_close(result.array, jnp.broadcast_to(a.array, (4, 3)))
+        assert grad.axes == (x,)
+        _assert_close(grad.array, jnp.full((3,), 4.0))
+
+    def test_out_sharding_is_applied_inside_a_mesh(self, mesh_1d):
+        y = Axis(3, "y")
+        a = _iota(y)
+
+        with jax.set_mesh(mesh_1d):
+            result = repeat(a, "y -> x:n y", n=2 * mesh_1d.size, out_sharding=P("x"))
+
+        assert result.axes == (Axis(2 * mesh_1d.size, "x"), y)
+        assert _spec_of(result) == P("x", None)
+        _assert_close(result.array, jnp.broadcast_to(a.array, (2 * mesh_1d.size, 3)))
+
+    def test_non_namedarray_operand_raises_type_error(self):
+        with pytest.raises(TypeError, match="repeat"):
+            repeat(object(), "a -> a r", r=2)  # ty: ignore[invalid-argument-type]
+
+    @pytest.mark.parametrize(
+        "pattern,sizes,match",
+        [
+            ("x y -> x y c", {}, "new axis 'c' is not in the input; give its size as a keyword argument"),
+            ("x y -> x", {}, r"missing from the output; repeat cannot drop axes"),
+            ("x y -> x y c c", {"c": 2}, "label 'c' appears twice in the output"),
+            ("x y -> x y c", {"c": 2, "d": 3}, r"sizes were given for \['d'\]"),
+            ("x y -> x y x:c", {"c": 2}, r"output axis names are not unique: \['x'\]"),
+            ("x y", {}, "repeat needs an explicit output"),
+        ],
+    )
+    def test_invalid_patterns_raise(self, pattern, sizes, match):
+        a = _iota(Axis(6, "x"), Axis(3, "y"))
+
+        with pytest.raises(ValueError, match=match):
+            repeat(a, pattern, **sizes)
+
+    def test_size_keyword_must_be_a_positive_integer(self):
+        a = _iota(Axis(2, "x"))
+
+        with pytest.raises(ValueError, match="size of 'r' must be positive, got 0"):
+            repeat(a, "x -> x r", r=0)
