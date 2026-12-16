@@ -302,6 +302,7 @@ from ainmax._src.feidhm.ufuncs import (
     wrap_elementwise_binary_op as wrap_elementwise_binary_op,
     wrap_elementwise_unary_op as wrap_elementwise_unary_op,
 )
+from ainmax._src.feidhm.util import resolve_new_axis as resolve_new_axis
 from ainmax.feidhm import fft as fft, integrate as integrate, linalg as linalg, signal as signal, special as special
 
 
@@ -592,6 +593,7 @@ __all__ = [
     "trunc",
     "wrap_elementwise_binary_op",
     "wrap_elementwise_unary_op",
+    "resolve_new_axis",
     "integrate",
     "fft",
     "linalg",
