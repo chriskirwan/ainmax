@@ -26,12 +26,16 @@ from ainmax._src.nn.activations import (
     swish as swish,
     tanh as tanh,
 )
+from ainmax._src.nn.conv import Conv as Conv, ConvTranspose as ConvTranspose
 from ainmax._src.nn.dropout import Dropout as Dropout
 from ainmax._src.nn.embedding import Embedding as Embedding
-from ainmax._src.nn.linear import Identity as Identity, Linear as Linear, MLP as MLP
+from ainmax._src.nn.linear import Bilinear as Bilinear, Identity as Identity, Linear as Linear, MLP as MLP
 from ainmax._src.nn.misc import (
     dot_product_attention as dot_product_attention,
+    inverse_softplus as inverse_softplus,
+    log1mexp as log1mexp,
     log_softmax as log_softmax,
+    logmeanexp as logmeanexp,
     logsumexp as logsumexp,
     one_hot as one_hot,
     softmax as softmax,
@@ -45,6 +49,14 @@ from ainmax._src.nn.normalizations import (
     SpectralNorm as SpectralNorm,
 )
 from ainmax._src.nn.pool import Pool as Pool
+from ainmax._src.nn.recurrent import (
+    GRU as GRU,
+    GRUCell as GRUCell,
+    LSTM as LSTM,
+    LSTMCell as LSTMCell,
+    RNN as RNN,
+    RNNCell as RNNCell,
+)
 
 
 __all__ = [
@@ -75,13 +87,19 @@ __all__ = [
     "squareplus",
     "swish",
     "tanh",
+    "inverse_softplus",
+    "log1mexp",
     "log_softmax",
+    "logmeanexp",
     "logsumexp",
     "one_hot",
     "softmax",
     "standardize",
+    "Conv",
+    "ConvTranspose",
     "Dropout",
     "Embedding",
+    "Bilinear",
     "Identity",
     "Linear",
     "MLP",
@@ -91,4 +109,10 @@ __all__ = [
     "RMSNorm",
     "GroupNorm",
     "SpectralNorm",
+    "RNNCell",
+    "GRUCell",
+    "LSTMCell",
+    "RNN",
+    "GRU",
+    "LSTM",
 ]

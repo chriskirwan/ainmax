@@ -3,7 +3,8 @@ import jax.numpy as jnp
 import jax.scipy.linalg as jsl
 import pytest
 from ainmax import Axis
-from ainmax._src.feidhm.linalg import (
+from ainmax.feidhm import array, broadcast_to, identity, ones
+from ainmax.feidhm.linalg import (
     cho_factor,
     cho_solve,
     cholesky,
@@ -42,7 +43,6 @@ from ainmax._src.feidhm.linalg import (
     svdvals,
     vector_norm,
 )
-from ainmax.feidhm import array, broadcast_to, identity, ones
 from util import assert_close as _assert_close
 
 
