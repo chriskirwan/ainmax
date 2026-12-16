@@ -8,8 +8,6 @@ import pytest
 from jax import nn as jnn
 
 
-jax.config.update("jax_enable_x64", True)
-
 AXES = (ax.Axis(3, "batch"), ax.Axis(4, "features"))
 
 JAX_ACTIVATIONS = (

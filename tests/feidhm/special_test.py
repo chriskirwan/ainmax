@@ -11,8 +11,6 @@ from ainmax.feidhm import array, special
 from util import make_named as _make_named, tol_for as _tol_for
 
 
-jax.config.update("jax_enable_x64", True)
-
 FLOAT_DTYPES = (jnp.float32, jnp.float64)
 DEFAULT_TOL = {jnp.float32: 1e-5, jnp.float64: 1e-12}
 
