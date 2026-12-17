@@ -2,7 +2,6 @@ import math
 from collections.abc import Callable
 
 import equinox as eqx
-import jax
 from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisSelector, AxisShape
@@ -10,11 +9,11 @@ from ainmax._src.axis_util import axis_shape_to_tuple, remove_axes
 from ainmax._src.feidhm import array, matmul, transpose
 from ainmax._src.feidhm.creation import zeros
 from ainmax._src.feidhm.operations import split as ax_split
-from ainmax._src.filters import is_named_array
 from ainmax._src.hof import scan, vmap
 from ainmax._src.nn.activations import relu, sigmoid, tanh
 from ainmax._src.nn.misc import default_rand_init
 from ainmax._src.random import PRNGKey, split as prng_split
+from ainmax._src.tree import align_like
 from ainmax._src.typing import NamedArray
 from ainmax._src.util import default_floating_dtype
 
@@ -211,11 +210,6 @@ class RNNCell(eqx.Module):
         return transpose(out, hidden.axes)
 
 
-def _match_axes(new, old):
-    """Transpose every `NamedArray` leaf of `new` to the axis order of the matching leaf of `old`."""
-    return jax.tree.map(lambda n, o: transpose(n, o.axes), new, old, is_leaf=is_named_array)
-
-
 def _make_cells[C](
     make: Callable[[PRNGKey, Axis], C], key: PRNGKey, feature: Axis, hidden: Axis, count: int, stacked: bool
 ) -> tuple[C, tuple[C, ...] | C | None]:
@@ -304,7 +298,7 @@ class GRU(eqx.Module):
             return new, new
 
         h, rest = scan(layer, _LAYER)(h, self.rest, rest_state)
-        return (first, _match_axes(rest, rest_state)), h
+        return (first, align_like(rest_state, rest)), h
 
     def __call__(self, xs: NamedArray, time_axis: AxisSelector, state=None):
         """Return the top layer's hidden sequence and final state. Non-time, non-feature axes are batch axes."""
@@ -377,7 +371,7 @@ class LSTM(eqx.Module):
             return new[0], new
 
         h, rest = scan(layer, _LAYER)(h, self.rest, rest_state)
-        return (first, _match_axes(rest, rest_state)), h
+        return (first, align_like(rest_state, rest)), h
 
     def __call__(self, xs: NamedArray, time_axis: AxisSelector, state=None):
         """Return the top layer's hidden sequence and final state. Non-time, non-feature axes are batch axes."""
@@ -450,7 +444,7 @@ class RNN(eqx.Module):
             return new, new
 
         h, rest = scan(layer, _LAYER)(h, self.rest, rest_state)
-        return (first, _match_axes(rest, rest_state)), h
+        return (first, align_like(rest_state, rest)), h
 
     def __call__(self, xs: NamedArray, time_axis: AxisSelector, state=None):
         """Return the top layer's hidden sequence and final state. Non-time, non-feature axes are batch axes."""

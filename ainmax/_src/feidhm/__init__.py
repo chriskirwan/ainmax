@@ -9,7 +9,9 @@ from ainmax._src.feidhm.operations import (
     pad as pad,
     reshape as reshape,
     split as split,
+    stack as stack,
     transpose as transpose,
+    unstack as unstack,
     where as where,
 )
 from ainmax._src.feidhm.reductions import (
@@ -35,5 +37,5 @@ from ainmax._src.feidhm.util import (
 )
 
 
-# linalg imports hof, which consumes array and transpose from this namespace.
+# linalg imports hof (and through it tree), which consume array, stack, transpose and unstack from this namespace.
 from ainmax._src.feidhm.linalg import vector_norm as vector_norm  # isort: skip
