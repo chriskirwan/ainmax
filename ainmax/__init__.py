@@ -1,4 +1,12 @@
-from ainmax import feidhm as feidhm, nn as nn, random as random, sharding as sharding, typing as typing
+from ainmax import (
+    einops as einops,
+    feidhm as feidhm,
+    nn as nn,
+    random as random,
+    sharding as sharding,
+    tree as tree,
+    typing as typing,
+)
 from ainmax._src.axis import Axis as Axis
 from ainmax._src.axis_util import (
     axis_index as axis_index,
@@ -56,6 +64,7 @@ __all__ = [
     "concatenate_axes",
     "config",
     "default_matmul_precision",
+    "einops",
     "enable_x64",
     "feidhm",
     "fold",
@@ -82,6 +91,7 @@ __all__ = [
     "scan",
     "sharding",
     "short_arrays",
+    "tree",
     "typing",
     "union_axes",
     "vmap",
