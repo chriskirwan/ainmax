@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial, wraps
 from math import isqrt
@@ -12,6 +12,7 @@ from ainmax._src.axis import Axis, AxisSelection
 from ainmax._src.axis_util import axis_index, axis_selection_to_tuple, check_unique_axis_names
 from ainmax._src.feidhm import array, transpose
 from ainmax._src.filters import is_named_array
+from ainmax._src.tree import _align_like
 from ainmax._src.typing import NamedArray
 
 
@@ -271,6 +272,72 @@ def _stage(leaf) -> _Staged:
     return _Staged(leaf, tuple(Axis(s) for s in leaf.shape))
 
 
+def _unstage(ys, mapped: Axis, out_axes: AxisSelection | None):
+    """Turn stacked `_Staged` outputs into `NamedArray`s with `mapped` prepended, then apply `out_axes`."""
+
+    def finish(s: _Staged):
+        axes = (mapped, *s.axes)
+        check_unique_axis_names(axes)
+        return array(s.array, axes)
+
+    ys = jax.tree.map(finish, ys, is_leaf=_is_staged)
+    if out_axes is not None:
+        ys = jax.tree.map(lambda l: transpose(l, out_axes) if is_named_array(l) else l, ys, is_leaf=is_named_array)
+    return ys
+
+
+@dataclass(frozen=True)
+class _SequenceSplit:
+    """The arguments of a sequential map (`scan`, `map`) split into the per-step slices and everything else.
+
+    `xs` holds the raw arrays of every `NamedArray` argument that has the selected axis, with that axis moved to the
+    front. `rebuild` turns one step's slices back into `(args, kwargs)`, leaving all other arguments unchanged.
+    """
+
+    leaves: list[Any]
+    treedef: Any
+    positions: list[int]
+    scanned: list[int]
+    mapped: Axis
+    xs: list[Array]
+
+    @classmethod
+    def of(cls, who: str, ref, args: tuple, kwargs: dict) -> "_SequenceSplit":
+        leaves, treedef = jax.tree.flatten((args, kwargs), is_leaf=is_named_array)
+        all_positions = [_resolve_positions(l, (ref,)) if is_named_array(l) else None for l in leaves]
+        scanned = [i for i, p in enumerate(all_positions) if p is not None and p[0] is not None]
+        if scanned:
+            (mapped,) = _unify_mapped_axes(leaves, all_positions, (ref,))
+        elif isinstance(ref, Axis):
+            mapped = ref
+        else:
+            raise ValueError(f"{who}: no argument has axis {ref!r}; pass an `Axis` to run without inputs")
+
+        positions = []
+        for i in scanned:
+            position = all_positions[i]
+            assert position is not None and position[0] is not None
+            positions.append(position[0])
+        xs = [jnp.moveaxis(leaves[i].array, p, 0) for i, p in zip(scanned, positions)]
+        return cls(leaves, treedef, positions, scanned, mapped, xs)
+
+    def rebuild(self, x_slices) -> tuple[tuple, dict]:
+        rebuilt = list(self.leaves)
+        for i, p, x in zip(self.scanned, self.positions, x_slices):
+            axes = self.leaves[i].axes
+            rebuilt[i] = array(x, axes[:p] + axes[p + 1 :])
+        return jax.tree.unflatten(self.treedef, rebuilt)
+
+
+def _unwrap_scalar(who: str, what: str, x):
+    """The raw value of a 0-d `NamedArray`; other values are returned unchanged."""
+    if not is_named_array(x):
+        return x
+    if x.ndim != 0:
+        raise ValueError(f"{who}: {what} must be a scalar, got a NamedArray with axes {x.axes}")
+    return x.array
+
+
 def scan(
     fn: Callable,
     axis: AxisSelection,
@@ -285,7 +352,8 @@ def scan(
 
     `fn(carry, *x, **kw) -> (carry, y)`, with the scanned axis removed from every `NamedArray` that had it. As in
     `vmap`, arguments without the axis (including plain arrays) are not scanned; they are passed to every step
-    unchanged. The carry's pytree structure, including its `axes`, must be the same on input and output.
+    unchanged. The carry's pytree structure and axes must be the same on input and output; a `NamedArray` carry
+    returned with its (fully named) axes in a different order is transposed back to the order of `init`.
     Every `NamedArray` (and plain array) in `y` is stacked with the scanned axis first.
 
     Args:
@@ -309,32 +377,14 @@ def scan(
 
     @wraps(fn)
     def wrapped(init, *args, **kwargs):
-        leaves, treedef = jax.tree.flatten((args, kwargs), is_leaf=is_named_array)
-        positions = [_resolve_positions(l, refs) if is_named_array(l) else None for l in leaves]
-        scanned = [i for i, p in enumerate(positions) if p is not None and p[0] is not None]
-        if scanned:
-            (mapped,) = _unify_mapped_axes(leaves, positions, refs)
-        elif isinstance(ref, Axis):
-            mapped = ref
-        else:
-            raise ValueError(f"no argument has axis {ref}; pass an `Axis` to scan without inputs")
-
-        xs = []
-        for i in scanned:
-            position = positions[i]
-            assert position is not None and position[0] is not None
-            xs.append(jnp.moveaxis(leaves[i].array, position[0], 0))
+        split = _SequenceSplit.of("scan", ref, args, kwargs)
+        mapped, xs = split.mapped, split.xs
 
         def step(carry, x_slices):
-            rebuilt = list(leaves)
-            for i, x in zip(scanned, x_slices):
-                position = positions[i]
-                assert position is not None and position[0] is not None
-                leaf, p = leaves[i], position[0]
-                rebuilt[i] = array(x, leaf.axes[:p] + leaf.axes[p + 1 :])
-            a, kw = jax.tree.unflatten(treedef, rebuilt)
-            carry, y = fn(carry, *a, **kw)
-            return carry, jax.tree.map(_stage, y, is_leaf=is_named_array)
+            a, kw = split.rebuild(x_slices)
+            new_carry, y = fn(carry, *a, **kw)
+            new_carry = _align_like("scan", "the carry returned by `fn`", carry, new_carry)
+            return new_carry, jax.tree.map(_stage, y, is_leaf=is_named_array)
 
         policy = _as_policy(remat)
         if block_size is not None:
@@ -345,15 +395,7 @@ def scan(
             body = jax.checkpoint(step, policy=policy, prevent_cse=False) if remat is not False else step
             carry, ys = jax.lax.scan(body, init, xs, length=mapped.size, reverse=reverse, unroll=unroll)
 
-        def finish(s: _Staged):
-            axes = (mapped, *s.axes)
-            check_unique_axis_names(axes)
-            return array(s.array, axes)
-
-        ys = jax.tree.map(finish, ys, is_leaf=_is_staged)
-        if out_axes is not None:
-            ys = jax.tree.map(lambda l: transpose(l, out_axes) if is_named_array(l) else l, ys, is_leaf=is_named_array)
-        return carry, ys
+        return carry, _unstage(ys, mapped, out_axes)
 
     return wrapped
 
@@ -379,3 +421,193 @@ def fold(
         return scanned(init, *args, **kwargs)[0]
 
     return wrapped
+
+
+# map / associative_scan
+
+
+def map(
+    fn: Callable,
+    axis: AxisSelection,
+    *,
+    batch_size: int | None = None,
+    out_axes: AxisSelection | None = None,
+) -> Callable:
+    """Map `fn` sequentially over one axis of its `NamedArray` arguments. Curried: `map(fn, axis)(*xs, **kw)`.
+
+    The sequential counterpart of `vmap`, built on `jax.lax.map`: `fn(*x, **kw) -> y` is called once per index of the
+    axis (or once per batch, with `batch_size`), trading parallelism for memory. Argument handling is as in `scan`:
+    the axis is removed from every `NamedArray` that has it, and other arguments are passed to every call unchanged.
+    Every `NamedArray` (and plain array) in `y` is stacked with the mapped axis first.
+
+    Args:
+        fn: function to map.
+        axis: the axis to map over, by name, `Axis` or position. Pass an `Axis` to call `fn` `axis.size` times with no
+            mapped inputs.
+        batch_size: as in `jax.lax.map`: if set, `fn` is `jax.vmap`-ed over batches of this many indices, and any
+            remainder is handled by a separate call.
+        out_axes: optional reordering of every `NamedArray` in the output, applied with `transpose` after mapping.
+
+    Note:
+        Shadows the builtin `map` inside `ainmax`; import it qualified (`ainmax.map`) to avoid confusion.
+    """
+    if not callable(fn):
+        raise TypeError(f"map: expected a callable, got {type(fn).__name__}")
+    refs = axis_selection_to_tuple(axis)
+    if len(refs) != 1:
+        raise ValueError(f"map: expected exactly one axis, got {refs}; use `vmap` or nest maps for several axes")
+    (ref,) = refs
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        split = _SequenceSplit.of("map", ref, args, kwargs)
+        # `lax.map` takes its length from `xs`; a placeholder stands in when nothing is mapped.
+        xs = split.xs or [jnp.zeros((split.mapped.size,), dtype=bool)]
+
+        def step(x_slices):
+            a, kw = split.rebuild(x_slices)
+            return jax.tree.map(_stage, fn(*a, **kw), is_leaf=is_named_array)
+
+        return _unstage(jax.lax.map(step, xs, batch_size=batch_size), split.mapped, out_axes)
+
+    return wrapped
+
+
+def associative_scan(fn: Callable, axis: AxisSelection, *, reverse: bool = False) -> Callable:
+    """Parallel prefix scan of an associative `fn` along one named axis. Curried: `associative_scan(fn, axis)(elems)`.
+
+    Built on `jax.lax.associative_scan`. `fn(a, b) -> c` combines two pytrees with the structure of `elems`, in which
+    each `NamedArray` still has the scanned axis (in its original position) but with some shared length `k`; `fn` must
+    act elementwise along that axis and be associative. Its outputs must have the same axes as its inputs, in any order
+    if the axes are fully named. The result has the structure, axes and axis order of `elems`.
+
+    Args:
+        fn: associative combining function.
+        axis: the axis to scan along, by name, `Axis` or position. Every leaf of `elems` must be a `NamedArray`
+            with this axis.
+        reverse: scan from the end of the axis instead of the start.
+
+    Example:
+        A cumulative sum is `associative_scan(lambda a, b: a + b, "time")(x)`; a first-order linear recurrence
+        `h_t = a_t * h_{t-1} + b_t` is
+        `associative_scan(lambda l, r: (l[0] * r[0], r[0] * l[1] + r[1]), "time")((a, b))[1]`.
+    """
+    if not callable(fn):
+        raise TypeError(f"associative_scan: expected a callable, got {type(fn).__name__}")
+    refs = axis_selection_to_tuple(axis)
+    if len(refs) != 1:
+        raise ValueError(f"associative_scan: expected exactly one axis, got {refs}")
+    (ref,) = refs
+
+    def wrapped(elems):
+        leaves, treedef = jax.tree.flatten(elems, is_leaf=is_named_array)
+        if not leaves:
+            raise ValueError("associative_scan: `elems` has no leaves")
+        positions = []
+        for leaf in leaves:
+            if not is_named_array(leaf):
+                raise TypeError(
+                    f"associative_scan: every leaf of `elems` must be a NamedArray, got {type(leaf).__name__}"
+                )
+            (p,) = _resolve_positions(leaf, refs)
+            if p is None:
+                raise ValueError(f"associative_scan: every leaf must have axis {ref!r}, got axes {leaf.axes}")
+            positions.append(p)
+        _unify_mapped_axes(leaves, [(p,) for p in positions], refs)  # validates sizes and names agree
+
+        def wrap(raw: list[Array], n: int):
+            out = []
+            for leaf, p, x in zip(leaves, positions, raw):
+                axes = leaf.axes[:p] + (leaf.axes[p].resize(n),) + leaf.axes[p + 1 :]
+                out.append(array(jnp.moveaxis(x, 0, p), axes))
+            return jax.tree.unflatten(treedef, out)
+
+        def combine(a_raw: list[Array], b_raw: list[Array]) -> list[Array]:
+            n = a_raw[0].shape[0]
+            if n == 0:  # `lax.associative_scan` may combine empty slices; `Axis` cannot describe them
+                return a_raw
+            a = wrap(a_raw, n)
+            out = _align_like("associative_scan", "the output of `fn`", a, fn(a, wrap(b_raw, n)))
+            out_leaves = jax.tree.leaves(out, is_leaf=is_named_array)
+            if not all(is_named_array(o) for o in out_leaves):
+                raise TypeError("associative_scan: every leaf returned by `fn` must be a NamedArray")
+            return [jnp.moveaxis(o.array, p, 0) for o, p in zip(out_leaves, positions)]
+
+        raw = [jnp.moveaxis(leaf.array, p, 0) for leaf, p in zip(leaves, positions)]
+        result = jax.lax.associative_scan(combine, raw, reverse=reverse, axis=0)
+        out = [array(jnp.moveaxis(r, 0, p), leaf.axes) for leaf, p, r in zip(leaves, positions, result)]
+        return jax.tree.unflatten(treedef, out)
+
+    return wrapped
+
+
+# cond / switch / while_loop / fori_loop
+
+
+def cond(pred, true_fn: Callable, false_fn: Callable, *operands):
+    """`jax.lax.cond` for `NamedArray`s.
+
+    `pred` may be a scalar `NamedArray`. Both branches must return the same pytree structure and the same axes; a
+    `NamedArray` from `false_fn` whose (fully named) axes are a permutation of `true_fn`'s is transposed to match
+    `true_fn`'s axis order, rather than rejected.
+    """
+    pred = _unwrap_scalar("cond", "`pred`", pred)
+    ref = jax.eval_shape(true_fn, *operands)
+
+    def aligned_false_fn(*ops):
+        return _align_like("cond", "the output of `false_fn`", ref, false_fn(*ops))
+
+    return jax.lax.cond(pred, true_fn, aligned_false_fn, *operands)
+
+
+def switch(index, branches: Sequence[Callable], *operands):
+    """`jax.lax.switch` for `NamedArray`s.
+
+    `index` may be a scalar `NamedArray`; as in `jax.lax.switch` it is clamped to `[0, len(branches) - 1]`. Every
+    branch must return the same pytree structure and axes as `branches[0]`, up to the order of fully named axes, which
+    is aligned to that of `branches[0]`.
+    """
+    branches = tuple(branches)
+    if not branches:
+        raise ValueError("switch: `branches` must contain at least one callable")
+    index = _unwrap_scalar("switch", "`index`", index)
+    ref = jax.eval_shape(branches[0], *operands)
+
+    def aligned(k: int, branch: Callable) -> Callable:
+        def run(*ops):
+            return _align_like("switch", f"the output of branch {k}", ref, branch(*ops))
+
+        return run
+
+    return jax.lax.switch(index, [branches[0], *(aligned(k, b) for k, b in enumerate(branches[1:], 1))], *operands)
+
+
+def while_loop(cond_fun: Callable, body_fun: Callable, init_val):
+    """`jax.lax.while_loop` for `NamedArray`s.
+
+    `cond_fun` may return a scalar `NamedArray`. `body_fun` must return a value with the structure and axes of
+    `init_val`; fully named axes returned in a different order are transposed back to the order of `init_val`.
+    """
+
+    def cond_wrapped(val):
+        return _unwrap_scalar("while_loop", "the output of `cond_fun`", cond_fun(val))
+
+    def body_wrapped(val):
+        return _align_like("while_loop", "the output of `body_fun`", val, body_fun(val))
+
+    return jax.lax.while_loop(cond_wrapped, body_wrapped, init_val)
+
+
+def fori_loop(lower, upper, body_fun: Callable, init_val, *, unroll: int | bool | None = None):
+    """`jax.lax.fori_loop` for `NamedArray`s.
+
+    `lower` and `upper` may be scalar `NamedArray`s. `body_fun(i, val)` must return a value with the structure and axes
+    of `init_val`; fully named axes returned in a different order are transposed back to the order of `init_val`.
+    """
+    lower = _unwrap_scalar("fori_loop", "`lower`", lower)
+    upper = _unwrap_scalar("fori_loop", "`upper`", upper)
+
+    def body_wrapped(i, val):
+        return _align_like("fori_loop", "the output of `body_fun`", val, body_fun(i, val))
+
+    return jax.lax.fori_loop(lower, upper, body_wrapped, init_val, unroll=unroll)
