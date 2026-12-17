@@ -46,7 +46,18 @@ from ainmax._src.filters import (
     is_named_array as is_named_array,
     is_scalar as is_scalar,
 )
-from ainmax._src.hof import fold as fold, scan as scan, vmap as vmap
+from ainmax._src.hof import (
+    associative_scan as associative_scan,
+    checkpointed_scan as checkpointed_scan,
+    cond as cond,
+    fold as fold,
+    fori_loop as fori_loop,
+    map as map,
+    scan as scan,
+    switch as switch,
+    vmap as vmap,
+    while_loop as while_loop,
+)
 from ainmax._src.typing import NamedArray as NamedArray, NamedArrayLike as NamedArrayLike
 
 
@@ -54,6 +65,7 @@ __all__ = [
     "Axis",
     "NamedArray",
     "NamedArrayLike",
+    "associative_scan",
     "axis_index",
     "axis_indices",
     "axis_names",
@@ -61,13 +73,16 @@ __all__ = [
     "axis_shape_to_tuple",
     "axis_sizes",
     "axis_spec_to_tuple",
+    "checkpointed_scan",
     "concatenate_axes",
+    "cond",
     "config",
     "default_matmul_precision",
     "einops",
     "enable_x64",
     "feidhm",
     "fold",
+    "fori_loop",
     "intersect_axes",
     "is_anonymous_axis",
     "is_arrayish",
@@ -82,6 +97,7 @@ __all__ = [
     "is_named_axis",
     "is_scalar",
     "make_axes",
+    "map",
     "match_axes",
     "numpy_dtype_promotion",
     "random",
@@ -91,8 +107,10 @@ __all__ = [
     "scan",
     "sharding",
     "short_arrays",
+    "switch",
     "tree",
     "typing",
     "union_axes",
     "vmap",
+    "while_loop",
 ]
