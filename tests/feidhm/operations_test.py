@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from ainmax import Axis
+from ainmax import Axis, feidhm as axf
 from ainmax.feidhm import (
     allclose,
     angle,
@@ -1567,3 +1567,89 @@ class TestHistogramDD:
 
         with pytest.raises(ValueError, match="got 1 output axes"):
             histogramdd(samples, bins=2, axes=("only_one",))
+
+
+class TestDiff:
+    def test_diff_shrinks_axis_in_place(self):
+        f, t = Axis(2, "f"), Axis(5, "t")
+        a = axf.array(jnp.arange(10.0).reshape(2, 5) ** 2, (f, t))
+
+        got = axf.diff(a, "t", n=2)
+
+        assert got.axes == (f, Axis(3, "t"))
+        np.testing.assert_allclose(got.array, np.diff(np.asarray(a.array), 2, axis=1))
+
+    def test_diff_prepend_append_scalars_and_named_arrays(self):
+        t, f = Axis(4, "t"), Axis(2, "f")
+        a = axf.array(jnp.arange(8.0).reshape(4, 2), (t, f))
+        # The appended block only names `t`; it broadcasts over `f`.
+        tail = axf.array(jnp.array([10.0, 20.0]), Axis(2, "t"))
+
+        got = axf.diff(a, "t", prepend=0.0, append=tail)
+
+        want = np.diff(np.asarray(a.array), axis=0, prepend=0.0, append=np.array([[10.0, 10.0], [20.0, 20.0]]))
+        assert got.axes == (Axis(6, "t"), f)
+        np.testing.assert_allclose(got.array, want)
+
+    def test_diff_n_zero_and_errors(self):
+        a = axf.array(jnp.arange(3.0), Axis(3, "t"))
+        assert axf.diff(a, "t", n=0) is a
+        with pytest.raises(ValueError, match="non-negative"):
+            axf.diff(a, "t", n=-1)
+        with pytest.raises(ValueError, match="leaves no elements"):
+            axf.diff(a, "t", n=3)
+        with pytest.raises(ValueError, match="not found"):
+            axf.diff(a, "missing")
+        with pytest.raises(ValueError, match="contain axis 't'"):
+            axf.diff(a, "t", append=axf.ones(Axis(2, "other")))
+
+
+class TestGradient:
+    def test_single_axis_with_coordinates(self):
+        f, t = Axis(2, "f"), Axis(5, "t")
+        a = axf.array(jnp.arange(10.0).reshape(2, 5) ** 2, (f, t))
+        coords = jnp.array([0.0, 0.5, 1.5, 2.0, 4.0])
+
+        got = axf.gradient(a, "t", spacing=axf.array(coords, t))
+
+        assert got.axes == (f, t)
+        np.testing.assert_allclose(got.array, np.gradient(np.asarray(a.array), np.asarray(coords), axis=1), rtol=1e-6)
+
+    def test_several_axes_return_tuple_in_selection_order(self):
+        f, t = Axis(3, "f"), Axis(4, "t")
+        a = axf.array(jnp.arange(12.0).reshape(3, 4) ** 2, (f, t))
+
+        d_t, d_f = axf.gradient(a, ("t", "f"), spacing=[0.5, 2.0])
+        everything = axf.gradient(a)
+
+        np.testing.assert_allclose(d_t.array, np.gradient(np.asarray(a.array), 0.5, axis=1))
+        np.testing.assert_allclose(d_f.array, np.gradient(np.asarray(a.array), 2.0, axis=0))
+        assert isinstance(everything, tuple) and len(everything) == 2
+
+    def test_gradient_rejects_mismatched_spacing(self):
+        a = axf.array(jnp.arange(4.0), Axis(4, "t"))
+        with pytest.raises(ValueError, match="2 spacings for 1 axes"):
+            axf.gradient(a, ("t",), spacing=[1.0, 2.0])
+        with pytest.raises(ValueError, match="3 entries"):
+            axf.gradient(a, "t", spacing=axf.arange(Axis(3, "t")))
+        with pytest.raises(ValueError, match="do not match"):
+            axf.gradient(a, "t", spacing=axf.arange(Axis(4, "x")))
+
+
+class TestInterp:
+    def test_interp_keeps_query_axes(self):
+        q = axf.array(jnp.array([[0.5, 2.5], [-1.0, 9.0]]), (Axis(2, "b"), Axis(2, "q")))
+        xp = axf.array(jnp.array([0.0, 1.0, 3.0]), Axis(3, "k"))
+        fp = axf.array(jnp.array([0.0, 10.0, 30.0]), Axis(3, "k"))
+
+        got = axf.interp(q, xp, fp, left=-5.0)
+
+        assert got.axes == q.axes
+        np.testing.assert_allclose(got.array, np.interp(np.asarray(q.array), [0, 1, 3], [0, 10, 30], left=-5.0))
+
+    def test_interp_validates_samples(self):
+        x = axf.ones(Axis(2, "q"))
+        with pytest.raises(ValueError, match="must be 1-D"):
+            axf.interp(x, axf.ones((Axis(2, "a"), Axis(2, "b"))), axf.ones(Axis(2, "a")))
+        with pytest.raises(ValueError, match="3 entries"):
+            axf.interp(x, axf.ones(Axis(3, "k")), axf.ones(Axis(2, "k")))
