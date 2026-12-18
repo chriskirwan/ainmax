@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import jax.test_util as jtu
 import pytest
-from ainmax import Axis, random, sharding
+from ainmax import Axis, feidhm as axf, random, sharding
 from ainmax.feidhm import (
     array,
     dot,
@@ -625,3 +625,57 @@ class TestTrace:
     def test_trace_of_identity_is_its_size(self, n):
         a = identity({"i": n, "j": n})
         assert float(trace(a).array) == n
+
+
+class TestTensordot:
+    def test_contracts_shared_and_paired_axes(self):
+        i, j, k, l = Axis(2, "i"), Axis(3, "j"), Axis(4, "k"), Axis(5, "l")
+        a = axf.array(jnp.arange(24.0).reshape(2, 3, 4), (i, j, k))
+        b = axf.array(jnp.arange(60.0).reshape(3, 4, 5), (j, k, l))
+        renamed = axf.array(b.array, (Axis(3, "p"), Axis(4, "q"), l))
+
+        shared = axf.tensordot(a, b, ("j", "k"))
+        paired = axf.tensordot(a, renamed, ("k", "j"), ("q", "p"))
+
+        assert shared.axes == paired.axes == (i, l)
+        _assert_close(shared.array, jnp.tensordot(a.array, b.array, 2))
+        _assert_close(paired.array, jnp.tensordot(a.array, b.array, 2))
+
+    def test_inner_is_single_axis_outer_product(self):
+        i, k, l = Axis(2, "i"), Axis(4, "k"), Axis(5, "l")
+        a = axf.array(jnp.arange(8.0).reshape(2, 4), (i, k))
+        b = axf.array(jnp.arange(20.0).reshape(4, 5), (k, l))
+
+        got = axf.inner(a, b, "k")
+
+        assert got.axes == (i, l)
+        _assert_close(got.array, a.array @ b.array)
+
+    def test_tensordot_rejects_shared_free_axes_and_missing_axes(self):
+        i, j = Axis(2, "i"), Axis(3, "j")
+        a = axf.ones((i, j))
+        with pytest.raises(ValueError, match=r"uncontracted axes \['i'\].*use `dot`"):
+            axf.tensordot(a, a, "j")
+        with pytest.raises(ValueError, match="rhs axes"):
+            axf.tensordot(a, axf.ones(i), "j")
+
+
+class TestKron:
+    def test_named_axes_multiply_by_name_and_unmatched_pass_through(self):
+        i, j, k = Axis(2, "i"), Axis(3, "j"), Axis(4, "k")
+        x = axf.array(jnp.arange(6.0).reshape(2, 3), (i, j))
+        y = axf.array(jnp.arange(12.0).reshape(4, 3), (k, j))  # `j` in another position
+
+        got = axf.kron(x, y)
+
+        assert got.axes == (i, Axis(9, "j"), k)
+        _assert_close(got.array, jnp.kron(x.array[:, :, None], y.array.T[None]))
+
+    def test_anonymous_operands_match_jnp_kron(self):
+        a = axf.array(jnp.arange(4.0).reshape(2, 2), (Axis(2), Axis(2)))
+        b = axf.array(jnp.arange(3.0), (Axis(3),))
+
+        got = axf.kron(a, b)
+
+        assert got.axes == (Axis(2), Axis(6))
+        _assert_close(got.array, jnp.kron(a.array, b.array))

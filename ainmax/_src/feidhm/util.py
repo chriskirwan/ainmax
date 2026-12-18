@@ -5,8 +5,8 @@ import equinox as eqx
 import jax.numpy as jnp
 
 from ainmax._src.array import NamedArrayImpl
-from ainmax._src.axis import Axis, AxisLike
-from ainmax._src.axis_util import match_axes
+from ainmax._src.axis import Axis, AxisLike, AxisSelector
+from ainmax._src.axis_util import axis_index, match_axes
 from ainmax._src.filters import is_named_array, is_scalar
 from ainmax._src.typing import NamedArray, NamedArrayLike
 from ainmax._src.util import default_floating_dtype
@@ -184,6 +184,14 @@ def resolve_new_axis(spec: AxisLike | None, size: int, fn_name: str, param: str)
         f"{fn_name}: `{param}` must be None, a str or an Axis, got {type(spec).__name__}. "
         "Integer selectors cannot name a new axis."
     )
+
+
+def require_axis_index(fn_name: str, axes: Sequence[Axis], axis: AxisSelector, param: str = "axis") -> int:
+    """Resolve ``axis`` to a position in ``axes``, raising a ``ValueError`` naming ``fn_name`` if it is absent."""
+    idx = axis_index(axes, axis)
+    if idx is None:
+        raise ValueError(f"{fn_name}: `{param}` {axis!r} not found in {tuple(axes)}")
+    return idx
 
 
 def promote_dtypes_inexact(*args: NamedArrayLike) -> list[NamedArray]:

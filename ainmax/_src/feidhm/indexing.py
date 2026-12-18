@@ -8,8 +8,15 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-from ainmax._src.axis import Axis, AxisLike, AxisSelector
-from ainmax._src.axis_util import axis_index, axis_indices, axis_sizes, check_unique_axis_names, remove_axes
+from ainmax._src.axis import Axis, AxisLike, AxisSelector, AxisShape
+from ainmax._src.axis_util import (
+    axis_index,
+    axis_indices,
+    axis_shape_to_tuple,
+    axis_sizes,
+    check_unique_axis_names,
+    remove_axes,
+)
 from ainmax._src.feidhm import constructors, operations, util
 from ainmax._src.sharding import resolve_sharding, ShardingLike
 from ainmax._src.typing import NamedArray, NamedArrayLike
@@ -751,6 +758,119 @@ def diagonal(
     jax_array = jnp.diagonal(a.array, offset, idx0, idx1)
 
     return constructors.array(jax_array, out_shape)
+
+
+def diag(
+    v: NamedArrayLike,
+    axis: AxisSelector,
+    axes: tuple[AxisLike | None, AxisLike | None] = (None, None),
+    offset: int = 0,
+) -> NamedArray:
+    """Build arrays with ``v`` along one diagonal, the inverse of :func:`diagonal`.
+
+    The selected axis of ``v`` is replaced, in place, by two new square axes of size ``n + abs(offset)``. Every other
+    axis is a batch axis, so ``v`` may hold many diagonals.
+
+    Args:
+        v: The diagonal values.
+        axis: The axis of ``v`` holding the diagonal.
+        axes: The two new axes: each ``None`` (anonymous), a name, or an ``Axis`` of the right size.
+        offset: Diagonal to fill: ``0`` is the main diagonal, positive values lie above it and negative values below.
+
+    Returns:
+        A ``NamedArray`` that is zero off the chosen diagonal.
+    """
+    v = util.ensure_named("diag", v)
+    idx = util.require_axis_index("diag", v.axes, axis)
+    if isinstance(offset, bool) or not isinstance(offset, int):
+        raise TypeError(f"diag: `offset` must be an int, got {type(offset).__name__}")
+    n = v.axes[idx].size
+    size = n + abs(offset)
+    row_axis = util.resolve_new_axis(axes[0], size, "diag", "axes")
+    col_axis = util.resolve_new_axis(axes[1], size, "diag", "axes")
+
+    raw = jnp.moveaxis(v.array, idx, -1)
+    steps = jnp.arange(n)
+    out = jnp.zeros(raw.shape[:-1] + (size, size), dtype=raw.dtype)
+    out = out.at[..., steps + max(-offset, 0), steps + max(offset, 0)].set(raw)
+    out = jnp.moveaxis(out, (-2, -1), (idx, idx + 1))
+
+    out_axes = v.axes[:idx] + (row_axis, col_axis) + v.axes[idx + 1 :]
+    check_unique_axis_names(out_axes)
+    return constructors.array(out, out_axes)
+
+
+def fill_diagonal(
+    a: NamedArrayLike,
+    val: NamedArrayLike,
+    axis1: AxisSelector,
+    axis2: AxisSelector,
+    *,
+    wrap: bool = False,
+) -> NamedArray:
+    """Return a copy of ``a`` with the main diagonal of the ``(axis1, axis2)`` plane set to ``val``.
+
+    Unlike ``jax.numpy.fill_diagonal``, the two axes need not be the only axes or have the same size: every other axis
+    is a batch axis.
+
+    Args:
+        a: Input array.
+        val: Value to write, cast to the dtype of ``a``: a scalar or an array broadcastable to the axes of ``a``.
+        axis1: The row axis of the diagonal.
+        axis2: The column axis of the diagonal.
+        wrap: For a plane with more rows than columns, restart the diagonal every ``columns + 1`` rows, as in NumPy.
+
+    Returns:
+        A ``NamedArray`` with the axes of ``a``.
+    """
+    a = util.ensure_named("fill_diagonal", a)
+    i = util.require_axis_index("fill_diagonal", a.axes, axis1, "axis1")
+    j = util.require_axis_index("fill_diagonal", a.axes, axis2, "axis2")
+    if i == j:
+        raise ValueError(f"fill_diagonal: `axis1` and `axis2` both select {a.axes[i].label!r}")
+
+    rows = jax.lax.broadcasted_iota(jnp.int32, a.array.shape, i)
+    cols = jax.lax.broadcasted_iota(jnp.int32, a.array.shape, j)
+    if wrap:
+        rows = rows % (a.axes[j].size + 1)
+    val = operations.broadcast_to(util.ensure_named("fill_diagonal", val), a.axes)
+    return constructors.array(jnp.where(rows == cols, val.array.astype(a.dtype), a.array), a.axes)
+
+
+def unravel_index(indices: NamedArrayLike, shape: AxisShape) -> tuple[NamedArray, ...]:
+    """Convert flat indices into a tuple of coordinate arrays for an array of the given shape.
+
+    Args:
+        indices: Integer flat indices into a row-major array of ``shape``.
+        shape: The shape (axes or sizes) the indices refer to.
+
+    Returns:
+        One ``NamedArray`` per axis of ``shape``, in order, each with the axes of ``indices``. Out-of-bounds indices
+        are clamped, as in ``jax.numpy.unravel_index``.
+    """
+    indices = util.ensure_named("unravel_index", indices)
+    sizes = axis_sizes(axis_shape_to_tuple(shape))
+    return tuple(constructors.array(c, indices.axes) for c in jnp.unravel_index(indices.array, sizes))
+
+
+def ravel_multi_index(multi_index: Sequence[NamedArrayLike], shape: AxisShape, mode: str = "raise") -> NamedArray:
+    """Convert a tuple of coordinate arrays into flat indices for an array of the given shape.
+
+    Args:
+        multi_index: One integer coordinate array per axis of ``shape``; they are broadcast together.
+        shape: The shape (axes or sizes) the coordinates refer to.
+        mode: ``'raise'`` (requires concrete values), ``'wrap'`` or ``'clip'``, as in ``jax.numpy.ravel_multi_index``.
+
+    Returns:
+        A ``NamedArray`` of flat row-major indices, with the broadcast axes of ``multi_index``.
+    """
+    sizes = axis_sizes(axis_shape_to_tuple(shape))
+    multi_index = tuple(multi_index)
+    if len(multi_index) != len(sizes):
+        raise ValueError(f"ravel_multi_index: got {len(multi_index)} coordinate arrays for {len(sizes)} axes")
+    broadcast, axes = operations.broadcast_arrays_and_shape(*multi_index)
+    result = jnp.ravel_multi_index(tuple(b.array for b in broadcast), sizes, mode=mode)
+    return constructors.array(result, axes)
 
 
 index_exp = jnp.index_exp

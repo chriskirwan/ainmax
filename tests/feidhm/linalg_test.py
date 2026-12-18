@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import jax.scipy.linalg as jsl
 import pytest
 from ainmax import Axis
-from ainmax.feidhm import array, broadcast_to, identity, ones
+from ainmax.feidhm import array, broadcast_to, identity, ones, tensordot
 from ainmax.feidhm.linalg import (
     cho_factor,
     cho_solve,
@@ -41,6 +41,8 @@ from ainmax.feidhm.linalg import (
     sqrtm,
     svd,
     svdvals,
+    tensorinv,
+    tensorsolve,
     vector_norm,
 )
 from util import assert_close as _assert_close
@@ -423,3 +425,60 @@ class TestCrossAndTransformValidation:
 
         assert result.axes == (col,)
         _assert_close(result.array, jnp.linalg.solve(a.array, b.array))
+
+
+class TestTensorInvSolve:
+    A_AXES = (Axis(2, "i"), Axis(3, "j"), Axis(6, "k"))
+
+    def _a(self):
+        return array(jax.random.normal(jax.random.key(0), (2, 3, 6)), self.A_AXES)
+
+    def test_tensorinv_matches_numpy_and_swaps_roles(self):
+        a = self._a()
+        got = tensorinv(a, "k")
+        want = jnp.linalg.tensorinv(jnp.transpose(a.array, (2, 0, 1)), ind=1)
+
+        assert got.axes == (Axis(2, "i"), Axis(3, "j"), Axis(6, "k"))
+        assert jnp.allclose(got.array, want, atol=1e-5)
+
+    def test_tensorinv_inverts_the_named_contraction(self):
+        a = self._a()
+        y = array(jnp.arange(6.0), (Axis(6, "k"),))
+        x = tensordot(tensorinv(a, "k"), y, "k")
+        assert jnp.allclose(tensordot(a, x, ("i", "j")).array, y.array, atol=1e-4)
+
+    def test_tensorinv_rows_in_any_position(self):
+        a = self._a()
+        got = tensorinv(a, ("j", "i"))
+        assert got.axes == (Axis(6, "k"), Axis(2, "i"), Axis(3, "j"))
+        assert jnp.allclose(got.array, jnp.linalg.tensorinv(a.array, ind=2), atol=1e-5)
+
+    def test_tensorinv_rejects_unequal_sizes(self):
+        with pytest.raises(ValueError, match="equal total sizes"):
+            tensorinv(self._a(), ("i", "k"))
+
+    def test_tensorsolve_by_name(self):
+        a = self._a()
+        b = array(jnp.arange(6.0), (Axis(6, "k"),))
+        x = tensorsolve(a, b)
+
+        assert x.axes == (Axis(2, "i"), Axis(3, "j"))
+        assert jnp.allclose(tensordot(a, x, ("i", "j")).array, b.array, atol=1e-4)
+
+    def test_tensorsolve_anonymous_matches_numpy(self):
+        raw = jax.random.normal(jax.random.key(1), (6, 2, 3))
+        a = array(raw, (Axis(6), Axis(2), Axis(3)))
+        b = array(jnp.arange(6.0), (Axis(6),))
+        x = tensorsolve(a, b)
+
+        assert x.axes == (Axis(2), Axis(3))
+        assert jnp.allclose(x.array, jnp.linalg.tensorsolve(raw, b.array), atol=1e-4)
+
+    @pytest.mark.parametrize(
+        ("b_axes", "match"),
+        [((Axis(6, "z"),), "'z' of b not found"), ((Axis(6),), "no counterpart"), ((Axis(2, "i"),), "equal total")],
+    )
+    def test_tensorsolve_errors(self, b_axes, match):
+        b = array(jnp.ones(b_axes[0].size), b_axes)
+        with pytest.raises(ValueError, match=match):
+            tensorsolve(self._a(), b)

@@ -14,6 +14,7 @@ from ainmax._src.axis_util import (
     axis_index,
     axis_indices,
     axis_names,
+    axis_selection_to_tuple,
     axis_shape_to_tuple,
     axis_sizes,
     concatenate_axes,
@@ -2233,3 +2234,179 @@ def histogramdd(
     edge_arrays = [constructors.array(edge, (result_axes[i].resize(edge.size),)) for i, edge in enumerate(edges)]
 
     return constructors.array(result, result_axes), edge_arrays
+
+
+# Finite differences and interpolation
+
+
+def _edge_values(fn_name: str, value: NamedArrayLike | None, a: NamedArray, idx: int, param: str):
+    """Raw `prepend`/`append` values for `diff`, and how many entries they add along axis `idx`."""
+    if value is None:
+        return None, 0
+    value = util.ensure_named(fn_name, value)
+    if value.ndim == 0:
+        return value.array, 1
+
+    axis = a.axes[idx]
+    if axis.name is not None:
+        position = axis_index(value.axes, axis.name)
+    else:
+        position = idx if value.ndim == a.ndim else None
+    if position is None:
+        raise ValueError(f"{fn_name}: `{param}` must be a scalar or contain axis {axis.label!r}, got {value.axes}")
+    size = value.axes[position].size
+    target = a.axes[:idx] + (axis.resize(size),) + a.axes[idx + 1 :]
+    return broadcast_to(value, target).array, size
+
+
+def diff(
+    a: NamedArrayLike,
+    axis: AxisSelector = -1,
+    n: int = 1,
+    prepend: NamedArrayLike | None = None,
+    append: NamedArrayLike | None = None,
+) -> NamedArray:
+    """Compute the ``n``-th discrete difference along an axis.
+
+    The differenced axis keeps its name and position and shrinks by ``n`` (after ``prepend``/``append`` are added).
+
+    Args:
+        a: Input array.
+        axis: Axis along which to take differences. Defaults to the last axis.
+        n: Number of times to difference. ``0`` returns ``a`` unchanged.
+        prepend: Values to prepend along ``axis`` before differencing: a scalar (one entry), or an array containing
+            ``axis`` (any size) that broadcasts against the other axes of ``a``.
+        append: As ``prepend``, but appended.
+
+    Returns:
+        A ``NamedArray`` with the same axes as ``a``, except that ``axis`` is resized.
+
+    Raises:
+        ValueError: If ``n`` is negative, or the result would have an empty axis.
+    """
+    a = util.ensure_named("diff", a)
+    idx = util.require_axis_index("diff", a.axes, axis)
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        raise ValueError(f"diff: `n` must be a non-negative int, got {n!r}")
+    if n == 0:
+        return a
+
+    pre, n_pre = _edge_values("diff", prepend, a, idx, "prepend")
+    app, n_app = _edge_values("diff", append, a, idx, "append")
+    size = a.axes[idx].size + n_pre + n_app - n
+    if size <= 0:
+        raise ValueError(f"diff: differencing axis {a.axes[idx].label!r} {n} times leaves no elements")
+
+    result = jnp.diff(a.array, n, axis=idx, prepend=pre, append=app)
+    return constructors.array(result, a.axes[:idx] + (a.axes[idx].resize(size),) + a.axes[idx + 1 :])
+
+
+def _gradient_spacing(fn_name: str, spacing: NamedArrayLike, axis: Axis):
+    spacing = util.ensure_named(fn_name, spacing)
+    if spacing.ndim == 0:
+        return spacing.array
+    if spacing.ndim != 1:
+        raise ValueError(f"{fn_name}: spacing must be a scalar or 1-D coordinates, got axes {spacing.axes}")
+    (coord_axis,) = spacing.axes
+    if coord_axis.size != axis.size:
+        raise ValueError(
+            f"{fn_name}: coordinates have {coord_axis.size} entries, but axis {axis.label!r} has size {axis.size}"
+        )
+    if coord_axis.name is not None and axis.name is not None and coord_axis.name != axis.name:
+        raise ValueError(f"{fn_name}: coordinates along {coord_axis.name!r} do not match axis {axis.name!r}")
+    return spacing.array
+
+
+@overload
+def gradient(
+    f: NamedArrayLike,
+    axis: AxisSelector,
+    *,
+    spacing: NamedArrayLike | Sequence[NamedArrayLike] = 1.0,
+    edge_order: int | None = None,
+) -> NamedArray: ...
+
+
+@overload
+def gradient(
+    f: NamedArrayLike,
+    axis: AxisSelection | None = None,
+    *,
+    spacing: NamedArrayLike | Sequence[NamedArrayLike] = 1.0,
+    edge_order: int | None = None,
+) -> NamedArray | tuple[NamedArray, ...]: ...
+
+
+def gradient(
+    f: NamedArrayLike,
+    axis: AxisSelection | None = None,
+    *,
+    spacing: NamedArrayLike | Sequence[NamedArrayLike] = 1.0,
+    edge_order: int | None = None,
+) -> NamedArray | tuple[NamedArray, ...]:
+    """Estimate the gradient of sampled values with second-order central differences.
+
+    Args:
+        f: Sampled values.
+        axis: Axis or axes along which to differentiate; ``None`` selects every axis.
+        spacing: Sample spacing: a scalar or 1-D coordinate array used for every selected axis, or a sequence with one
+            such value per selected axis. Coordinate arrays must have the size (and, if named, the name) of their
+            axis.
+        edge_order: As in ``jax.numpy.gradient``.
+
+    Returns:
+        One ``NamedArray`` per selected axis, each with the axes of ``f``. A single ``NamedArray`` is returned when
+        ``axis`` is a single selector, or when ``axis`` is ``None`` and ``f`` has one axis; otherwise a tuple in the
+        order of the selected axes.
+    """
+    f = util.ensure_named("gradient", f)
+    single = isinstance(axis, (str, int, Axis)) or (axis is None and f.ndim == 1)
+    selectors = tuple(range(f.ndim)) if axis is None else axis_selection_to_tuple(axis)
+    indices = tuple(util.require_axis_index("gradient", f.axes, sel) for sel in selectors)
+    if len(set(indices)) != len(indices):
+        raise ValueError(f"gradient: axis selection {axis!r} repeats an axis")
+
+    if isinstance(spacing, Sequence):
+        if len(spacing) != len(indices):
+            raise ValueError(f"gradient: got {len(spacing)} spacings for {len(indices)} axes")
+        varargs = tuple(_gradient_spacing("gradient", s, f.axes[i]) for s, i in zip(spacing, indices))
+    elif (shared := util.ensure_named("gradient", spacing)).ndim == 0:
+        varargs = (shared.array,)
+    else:
+        varargs = tuple(_gradient_spacing("gradient", shared, f.axes[i]) for i in indices)
+
+    result = jnp.gradient(f.array, *varargs, axis=indices, edge_order=edge_order)
+    results = tuple(constructors.array(r, f.axes) for r in (result if isinstance(result, list) else [result]))
+    return results[0] if single else results
+
+
+def interp(
+    x: NamedArrayLike,
+    xp: NamedArrayLike,
+    fp: NamedArrayLike,
+    left: NamedArrayLike | str | None = None,
+    right: NamedArrayLike | str | None = None,
+    period: NamedArrayLike | None = None,
+) -> NamedArray:
+    """One-dimensional linear interpolation of ``fp(xp)`` at the points ``x``.
+
+    Args:
+        x: Points at which to interpolate; any axes.
+        xp: 1-D increasing sample coordinates (not checked, as in ``jax.numpy.interp``).
+        fp: 1-D sample values, with the same size as ``xp``.
+        left, right, period: As in ``jax.numpy.interp``; scalars.
+
+    Returns:
+        A ``NamedArray`` with the axes of ``x``.
+    """
+    x, xp, fp = util.ensure_named("interp", x, xp, fp)
+    if xp.ndim != 1 or fp.ndim != 1:
+        raise ValueError(f"interp: `xp` and `fp` must be 1-D, got axes {xp.axes} and {fp.axes}")
+    if xp.size != fp.size:
+        raise ValueError(f"interp: `xp` has {xp.size} entries but `fp` has {fp.size}")
+
+    def raw(v):
+        return util.ensure_scalar("interp", v).array if v is not None and not isinstance(v, str) else v
+
+    result = jnp.interp(x.array, xp.array, fp.array, left=raw(left), right=raw(right), period=raw(period))
+    return constructors.array(result, x.axes)

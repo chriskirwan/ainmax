@@ -1511,6 +1511,65 @@ def rsf2csf(
     return vmap(_convert, batch)(t_c, z_c) if batch else _convert(t_c, z_c)
 
 
+# tensor equations
+
+
+def tensorinv(a: NamedArrayLike, row_axes: AxisSelection) -> NamedArray:
+    """Inverse of a tensor viewed as a square matrix (see `jax.numpy.linalg.tensorinv`).
+
+    ``a`` is viewed as a matrix whose rows are indexed by ``row_axes`` and whose columns by its remaining axes, so
+    ``tensordot(a, x, cols)`` maps ``x`` (on the column axes) to an array on the row axes. The inverse has the same
+    axes with the roles exchanged, ordered ``(*cols, *rows)`` (each group in the order of ``a``), so that
+    ``tensordot(tensorinv(a, rows), y, rows)`` solves that map for ``y``.
+
+    The product of the row sizes must equal the product of the column sizes.
+    """
+    a = util.ensure_named("tensorinv", a)
+    rows = axis_indices(a.axes, row_axes)
+    if len(set(rows)) != len(rows):
+        raise ValueError(f"tensorinv: `row_axes` {row_axes!r} selects an axis more than once")
+    rows = tuple(sorted(rows))
+    cols = tuple(i for i in range(a.ndim) if i not in rows)
+    row_axes_, col_axes = tuple(a.axes[i] for i in rows), tuple(a.axes[i] for i in cols)
+    if not rows or not cols or math.prod(axis_sizes(row_axes_)) != math.prod(axis_sizes(col_axes)):
+        raise ValueError(
+            f"tensorinv: rows {row_axes_} and columns {col_axes} must both be non-empty with equal total sizes"
+        )
+    raw = jnp.transpose(a.array, (*rows, *cols))
+    return constructors.array(jnp.linalg.tensorinv(raw, ind=len(rows)), (*col_axes, *row_axes_))
+
+
+def tensorsolve(a: NamedArrayLike, b: NamedArrayLike) -> NamedArray:
+    """Solve ``tensordot(a, x, x_axes) = b`` for ``x`` (see `jax.numpy.linalg.tensorsolve`).
+
+    Every axis of ``b`` must be an axis of ``a``: named axes are matched by name, anonymous ones in order with the
+    leading anonymous axes of ``a`` (the NumPy convention). The remaining axes of ``a``, in order, are the axes of
+    ``x``; the products of the sizes of the two groups must be equal. There are no batch axes.
+    """
+    a, b = util.promote_dtypes_inexact(a, b)
+    anonymous_a = [i for i, ax in enumerate(a.axes) if ax.name is None]
+    matched: list[int] = []
+    for ax in b.axes:
+        if ax.name is None:
+            if not anonymous_a:
+                raise ValueError(f"tensorsolve: anonymous axes of b {b.axes} have no counterpart in a {a.axes}")
+            i = anonymous_a.pop(0)
+        else:
+            j = axis_index(a.axes, ax.name)
+            if j is None:
+                raise ValueError(f"tensorsolve: axis {ax.name!r} of b not found in a {a.axes}")
+            i = j
+        if a.axes[i].size != ax.size:
+            raise ValueError(f"tensorsolve: axis {ax} of b has size {ax.size} in b and {a.axes[i].size} in a")
+        matched.append(i)
+    rest = tuple(i for i in range(a.ndim) if i not in matched)
+    x_axes = tuple(a.axes[i] for i in rest)
+    if math.prod(b.shape) != math.prod(axis_sizes(x_axes)):
+        raise ValueError(f"tensorsolve: b {b.axes} and x {x_axes} must have equal total sizes")
+    raw = jnp.transpose(a.array, (*matched, *rest))
+    return constructors.array(jnp.linalg.tensorsolve(raw, b.array), x_axes)
+
+
 # generic matrix operations
 
 

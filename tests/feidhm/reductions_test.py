@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -633,3 +634,126 @@ class TestWrapAxiswiseCallDirectly:
 
         with pytest.raises(ValueError, match="could not be resolved"):
             wrapped(x, axis="nope")
+
+
+class TestLaxCumulative:
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_cummax_cummin_cumlogsumexp(self, reverse):
+        b, v = Axis(2, "b"), Axis(4, "v")
+        x = array(jnp.array([[1.0, 3.0, 2.0, 0.5], [0.0, -1.0, 5.0, 4.0]]), (b, v))
+        ref = np.asarray(x.array)[:, ::-1] if reverse else np.asarray(x.array)
+
+        def unflip(r):
+            return r[:, ::-1] if reverse else r
+
+        assert reductions.cummax(x, "v", reverse=reverse).axes == (b, v)
+        np.testing.assert_allclose(
+            reductions.cummax(x, "v", reverse=reverse).array, unflip(np.maximum.accumulate(ref, 1))
+        )
+        np.testing.assert_allclose(
+            reductions.cummin(x, "v", reverse=reverse).array, unflip(np.minimum.accumulate(ref, 1))
+        )
+        np.testing.assert_allclose(
+            reductions.cumlogsumexp(x, "v", reverse=reverse).array,
+            unflip(np.log(np.cumsum(np.exp(ref), 1))),
+            rtol=1e-6,
+        )
+
+    def test_missing_axis_raises(self):
+        with pytest.raises(ValueError, match="not found"):
+            reductions.cummax(ones(Axis(2, "v")), "missing")
+
+
+def _observations():
+    b, v, o = Axis(2, "b"), Axis(3, "v"), Axis(10, "o")
+    data = np.random.default_rng(0).normal(size=(10, 2, 3)).astype(np.float32)
+    return array(jnp.asarray(data), (o, b, v)), data
+
+
+class TestCovariance:
+    def test_cov_batches_over_other_axes(self):
+        m, data = _observations()
+
+        got = reductions.cov(m, "o", "v", out_axis="w")
+
+        assert got.axes == (Axis(2, "b"), Axis(3, "v"), Axis(3, "w"))
+        for k in range(2):
+            np.testing.assert_allclose(got.array[k], np.cov(data[:, k, :].T), rtol=1e-5, atol=1e-6)
+
+    def test_cov_weights_and_ddof(self):
+        m, data = _observations()
+        fw = array(jnp.arange(1, 11), Axis(10, "o"))
+        aw = array(jnp.linspace(0.1, 1.0, 10), Axis(10, "o"))
+
+        got = reductions.cov(m, "o", "v", fweights=fw, aweights=aw, ddof=0)
+
+        want = np.cov(data[:, 0, :].T, fweights=np.arange(1, 11), aweights=np.linspace(0.1, 1.0, 10), ddof=0)
+        np.testing.assert_allclose(got.array[0], want, rtol=1e-4, atol=1e-6)
+
+    def test_single_variable_and_size_one_variable_axis(self):
+        m, data = _observations()
+
+        variance = reductions.cov(m, "o")
+        single = reductions.cov(m[{"v": slice(0, 1)}], "o", "v")
+
+        assert variance.axes == (Axis(2, "b"), Axis(3, "v"))
+        np.testing.assert_allclose(variance.array, data.var(axis=0, ddof=1), rtol=1e-5)
+        assert single.axes == (Axis(2, "b"), Axis(1, "v"), Axis(1))
+
+    def test_corrcoef(self):
+        m, data = _observations()
+
+        got = reductions.corrcoef(m, "o", "v", out_axis="w")
+
+        assert got.axes == (Axis(2, "b"), Axis(3, "v"), Axis(3, "w"))
+        np.testing.assert_allclose(got.array[1], np.corrcoef(data[:, 1, :].T), rtol=1e-5, atol=1e-6)
+
+    def test_cov_validation(self):
+        m, _ = _observations()
+        with pytest.raises(ValueError, match="same axis"):
+            reductions.cov(m, "o", "o")
+        with pytest.raises(ValueError, match="Duplicate axis names"):
+            reductions.cov(m, "o", "v", out_axis="v")
+        with pytest.raises(ValueError, match="one entry per observation"):
+            reductions.cov(m, "o", "v", fweights=ones(Axis(3, "o"), dtype=jnp.int32))
+        with pytest.raises(ValueError, match="not the observation axis"):
+            reductions.cov(m, "o", "v", aweights=ones(Axis(10, "other")))
+
+
+class TestSegmentReductions:
+    @pytest.mark.parametrize("name", ["segment_sum", "segment_prod", "segment_max", "segment_min"])
+    def test_matches_jax_ops_and_keeps_axis_position(self, name):
+        m, data = _observations()
+        ids = array(jnp.array([0, 0, 1, 2, 2, 2, 1, 0, 1, 2]), Axis(10, "o"))
+        # Put the segmented axis in the middle: (b, o, v).
+        mid = reductions.transpose(m, ("b", "o", "v"))
+
+        got = getattr(reductions, name)(mid, ids, Axis(3, "seg"))
+
+        want = getattr(jax.ops, name)(jnp.asarray(data), ids.array, 3)
+        assert got.axes == (Axis(2, "b"), Axis(3, "seg"), Axis(3, "v"))
+        np.testing.assert_allclose(got.array, np.moveaxis(np.asarray(want), 0, 1), rtol=1e-5)
+
+    def test_multi_axis_segment_ids_in_any_order(self):
+        b, v, o = Axis(2, "b"), Axis(3, "v"), Axis(4, "o")
+        data = array(jnp.arange(24.0).reshape(2, 3, 4), (b, v, o))
+        ids = array(jnp.array([[1, 0], [2, 0], [1, 1]]), (v, b))
+
+        got = reductions.segment_sum(data, ids, 3)
+
+        flat = jnp.transpose(data.array, (1, 0, 2)).reshape(6, 4)
+        assert got.axes == (Axis(3), o)
+        np.testing.assert_allclose(got.array, jax.ops.segment_sum(flat, ids.array.reshape(-1), 3))
+
+    def test_segment_validation(self):
+        data = ones((Axis(4, "o"), Axis(2, "f")))
+        with pytest.raises(TypeError, match="must be integers"):
+            reductions.segment_sum(data, ones(Axis(4, "o")), 2)
+        with pytest.raises(ValueError, match="not found"):
+            reductions.segment_sum(data, ones(Axis(4, "x"), dtype=jnp.int32), 2)
+        with pytest.raises(ValueError, match="does not match"):
+            reductions.segment_sum(data, ones(Axis(3, "o"), dtype=jnp.int32), 2)
+        with pytest.raises(ValueError, match="at least one axis"):
+            reductions.segment_sum(data, array(jnp.array(0), ()), 2)
+        with pytest.raises(TypeError, match="int or an Axis"):
+            reductions.segment_sum(data, ones(Axis(4, "o"), dtype=jnp.int32), "seg")  # ty: ignore[invalid-argument-type]

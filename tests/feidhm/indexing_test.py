@@ -9,15 +9,19 @@ from ainmax.feidhm import (
     arange,
     array,
     choose,
+    diag,
     diagonal,
     dynamic_slice,
     dynamic_update_slice,
+    fill_diagonal,
     full,
     identity,
     ones,
+    ravel_multi_index,
     reshape,
     take,
     take_along_axis,
+    unravel_index,
     zeros,
 )
 from hypothesis import given, strategies as st
@@ -552,3 +556,81 @@ class TestMixedAxisSelectors:
 
         expected = jax.lax.dynamic_update_slice(mixed.array, update.array, (1, 1, 0))
         assert jnp.array_equal(f(1, 1), expected)
+
+
+class TestDiag:
+    @pytest.mark.parametrize("offset", [0, 1, -2])
+    def test_diag_inverts_diagonal_and_batches(self, offset):
+        b, v = Axis(2, "b"), Axis(3, "v")
+        x = array(jnp.arange(1.0, 7.0).reshape(2, 3), (b, v))
+        n = 3 + abs(offset)
+
+        got = diag(x, "v", ("r", "c"), offset)
+
+        assert got.axes == (b, Axis(n, "r"), Axis(n, "c"))
+        np.testing.assert_array_equal(got.array[1], np.diag(np.asarray(x.array[1]), offset))
+        np.testing.assert_array_equal(diagonal(got, "r", "c", offset=offset).array, x.array)
+
+    def test_diag_replaces_axis_in_place(self):
+        v, b = Axis(3, "v"), Axis(2, "b")
+        got = diag(array(jnp.ones((3, 2)), (v, b)), "v")
+        assert got.axes == (Axis(3), Axis(3), b)
+
+    def test_diag_validation(self):
+        x = array(jnp.ones(3), Axis(3, "v"))
+        with pytest.raises(ValueError, match="has size 2"):
+            diag(x, "v", (Axis(2, "r"), None))
+        with pytest.raises(ValueError, match="Duplicate axis names"):
+            diag(x, "v", ("r", "r"))
+        with pytest.raises(TypeError, match="must be an int"):
+            diag(x, "v", offset=1.5)  # ty: ignore[invalid-argument-type]
+
+
+class TestFillDiagonal:
+    def test_fill_diagonal_with_batch_axis_between_and_named_values(self):
+        r, b, c = Axis(4, "r"), Axis(2, "b"), Axis(3, "c")
+        a = array(jnp.zeros((4, 2, 3), dtype=jnp.int32), (r, b, c))
+
+        got = fill_diagonal(a, array(jnp.array([7.9, 9.0]), b), "r", "c")
+
+        assert got.axes == a.axes and got.dtype == jnp.int32
+        want = np.zeros((4, 2, 3), dtype=np.int32)
+        for k, value in enumerate([7, 9]):
+            np.fill_diagonal(want[:, k, :], value)
+        np.testing.assert_array_equal(got.array, want)
+
+    def test_fill_diagonal_wrap_matches_numpy(self):
+        a = array(jnp.zeros((7, 3)), (Axis(7, "r"), Axis(3, "c")))
+        want = np.zeros((7, 3))
+        np.fill_diagonal(want, 1.0, wrap=True)
+
+        np.testing.assert_array_equal(fill_diagonal(a, 1.0, "r", "c", wrap=True).array, want)
+
+    def test_fill_diagonal_rejects_same_axis(self):
+        with pytest.raises(ValueError, match="both select"):
+            fill_diagonal(array(jnp.zeros((2, 2)), (Axis(2, "r"), Axis(2, "c"))), 1.0, "r", "r")
+
+
+class TestRavelUnravel:
+    def test_round_trip_keeps_index_axes(self):
+        shape = (Axis(3, "p"), Axis(4, "q"))
+        flat = array(jnp.array([[0, 5], [11, 7]]), (Axis(2, "b"), Axis(2, "k")))
+
+        coords = unravel_index(flat, shape)
+
+        assert [c.axes for c in coords] == [flat.axes, flat.axes]
+        np.testing.assert_array_equal(coords[0].array, [[0, 1], [2, 1]])
+        np.testing.assert_array_equal(ravel_multi_index(coords, shape).array, flat.array)
+
+    def test_ravel_multi_index_broadcasts_coordinates(self):
+        rows = array(jnp.array([0, 2]), Axis(2, "r"))
+        cols = array(jnp.array([1, 3, 0]), Axis(3, "c"))
+
+        got = ravel_multi_index((rows, cols), (3, 4), mode="clip")
+
+        assert got.axes == (Axis(2, "r"), Axis(3, "c"))
+        np.testing.assert_array_equal(got.array, np.ravel_multi_index(np.ix_([0, 2], [1, 3, 0]), (3, 4)))
+
+    def test_ravel_multi_index_needs_one_array_per_axis(self):
+        with pytest.raises(ValueError, match="1 coordinate arrays for 2 axes"):
+            ravel_multi_index((array(jnp.array([0]), Axis(1, "r")),), (3, 4))
