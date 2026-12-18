@@ -23,7 +23,7 @@ from ainmax._src.axis_util import (
     resolve_axes,
 )
 from ainmax._src.feidhm import constructors, reductions, ufuncs, util
-from ainmax._src.sharding import resolve_sharding, ShardingLike
+from ainmax._src.sharding import common_sharding, resolve_sharding, ShardingLike
 from ainmax._src.typing import NamedArray, NamedArrayLike
 
 
@@ -1478,7 +1478,9 @@ def select(
     if len(condlist) != len(choicelist):
         raise ValueError(f"select: got {len(condlist)} conditions and {len(choicelist)} choices")
 
-    arrays, axes = broadcast_arrays_and_shape(*condlist, *choicelist, default)
+    operands = util.ensure_named_tuple("select", (*condlist, *choicelist, default))
+    # Explicit sharding requires the operands of a select to be sharded alike.
+    arrays, axes = broadcast_arrays_and_shape(*operands, out_sharding=common_sharding("select", *operands))
 
     n = len(condlist)
     conditions = arrays[:n]
@@ -1564,7 +1566,9 @@ def where(
     if size is not None or fill_value is not None:
         raise ValueError("where: `size` and `fill_value` cannot be used in the three-argument form")
 
-    condition, x, y = broadcast_arrays(condition, x, y)
+    condition, x, y = util.ensure_named_tuple("where", (condition, x, y))
+    # Explicit sharding requires the operands of a select to be sharded alike.
+    condition, x, y = broadcast_arrays(condition, x, y, out_sharding=common_sharding("where", condition, x, y))
 
     jax_array = jnp.where(condition.array, x.array, y.array)
     return constructors.array(jax_array, x.axes)
