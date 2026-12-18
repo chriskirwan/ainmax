@@ -6,8 +6,9 @@ import jax.numpy as jnp
 from jax.lax import dot as lax_dot, PrecisionLike
 from jax.typing import DTypeLike
 
-from ainmax._src.axis import Axis, AxisSelector
+from ainmax._src.axis import Axis, AxisSelection, AxisSelector
 from ainmax._src.axis_util import (
+    axis_index,
     axis_indices,
     axis_names,
     axis_selection_to_tuple,
@@ -302,6 +303,124 @@ def trace(
     jax_array = jnp.trace(a.array, offset, idx1, idx2, dtype=dtype)
     out_axes = remove_axes(a.axes, (idx1, idx2))
     return constructors.array(jax_array, out_axes)
+
+
+def _require_axes(fn_name: str, axes: tuple[Axis, ...], sel: tuple[AxisSelector, ...], side: str) -> None:
+    missing = [ref for ref in sel if axis_index(axes, ref) is None]
+    if missing:
+        raise ValueError(f"{fn_name}: {side} axes {missing} not found in {axes}")
+
+
+def tensordot(
+    lhs: NamedArrayLike,
+    rhs: NamedArrayLike,
+    axes: AxisSelection,
+    rhs_axes: AxisSelection | None = None,
+    precision: PrecisionLike = None,
+    preferred_element_type: DTypeLike | None = None,
+    *,
+    out_sharding: ShardingLike | None = None,
+) -> NamedArray:
+    """Contract the selected axes of ``lhs`` with those of ``rhs``; all other axes form an outer product.
+
+    Unlike :func:`vecdot` and :func:`matmul`, no batch axes are inferred, so the remaining axes of ``lhs`` and ``rhs``
+    must not share names. Use :func:`dot` to contract and batch at the same time.
+
+    Args:
+        lhs: Left operand.
+        rhs: Right operand.
+        axes: Axes of ``lhs`` to contract, by name, ``Axis`` or position. They are also the axes of ``rhs`` to
+            contract unless ``rhs_axes`` is given.
+        rhs_axes: Axes of ``rhs`` to contract, paired in order with ``axes``.
+        precision: As in ``jax.lax.dot_general``.
+        preferred_element_type: As in ``jax.lax.dot_general``.
+        out_sharding: Optional sharding specification for the output array.
+
+    Returns:
+        A ``NamedArray`` with the uncontracted axes of ``lhs`` followed by those of ``rhs``.
+    """
+    lhs, rhs = util.ensure_named("tensordot", lhs, rhs)
+    lhs_sel = axis_selection_to_tuple(axes)
+    rhs_sel = lhs_sel if rhs_axes is None else axis_selection_to_tuple(rhs_axes)
+    _require_axes("tensordot", lhs.axes, lhs_sel, "lhs")
+    _require_axes("tensordot", rhs.axes, rhs_sel, "rhs")
+    lhs_free = {n for n in axis_names(remove_axes(lhs.axes, lhs_sel)) if n is not None}
+    shared = lhs_free & {n for n in axis_names(remove_axes(rhs.axes, rhs_sel)) if n is not None}
+    if shared:
+        raise ValueError(
+            f"tensordot: uncontracted axes {sorted(shared)} appear in both operands; contract them, rename one side, "
+            "or use `dot` to batch over them"
+        )
+
+    spec = TensorContraction(lhs_sel, rhs_sel)
+    return _dot(lhs, rhs, spec, precision, preferred_element_type, out_sharding=out_sharding)
+
+
+def inner(
+    lhs: NamedArrayLike,
+    rhs: NamedArrayLike,
+    axis: AxisSelector | tuple[AxisSelector, AxisSelector],
+    precision: PrecisionLike = None,
+    preferred_element_type: DTypeLike | None = None,
+    *,
+    out_sharding: ShardingLike | None = None,
+) -> NamedArray:
+    """Inner product over one axis, with an outer product over all other axes.
+
+    The single-axis case of :func:`tensordot`. For an inner product that batches over shared axes, use :func:`vecdot`.
+
+    Args:
+        lhs: Left operand.
+        rhs: Right operand.
+        axis: The axis to contract, present in both operands, or a ``(lhs_axis, rhs_axis)`` pair.
+        precision: As in ``jax.lax.dot_general``.
+        preferred_element_type: As in ``jax.lax.dot_general``.
+        out_sharding: Optional sharding specification for the output array.
+
+    Returns:
+        A ``NamedArray`` with the remaining axes of ``lhs`` followed by those of ``rhs``.
+    """
+    lhs_axis, rhs_axis = axis if isinstance(axis, tuple) else (axis, axis)
+    return tensordot(lhs, rhs, (lhs_axis,), (rhs_axis,), precision, preferred_element_type, out_sharding=out_sharding)
+
+
+def kron(lhs: NamedArrayLike, rhs: NamedArrayLike) -> NamedArray:
+    """Kronecker product of two arrays.
+
+    Axes of ``lhs`` and ``rhs`` that match (by name, then right-aligned among anonymous axes) are combined into one
+    axis whose size is the product of their sizes, with ``rhs`` varying fastest. An axis present in only one operand
+    is kept unchanged, as if the other operand had size 1 along it. When neither operand has a named axis this is
+    ``jax.numpy.kron``.
+
+    Args:
+        lhs: Left operand.
+        rhs: Right operand.
+
+    Returns:
+        A ``NamedArray`` whose axes are those of ``lhs`` (with matched axes resized), followed by the axes only in
+        ``rhs``.
+    """
+    lhs, rhs = util.ensure_named("kron", lhs, rhs)
+    if all(ax.name is None for ax in (*lhs.axes, *rhs.axes)):
+        result = jnp.kron(lhs.array, rhs.array)
+        return constructors.array(result, tuple(Axis(s) for s in result.shape))
+
+    matched = match_axes(lhs.axes, rhs.axes, allow_positional_fallback=True)
+    rhs_of = {m.source: m.target for m in matched.matches}
+    extra = tuple(matched.unmatched_target)
+    out_axes = tuple(
+        ax.resize(ax.size * rhs.axes[rhs_of[i]].size) if i in rhs_of else ax for i, ax in enumerate(lhs.axes)
+    ) + tuple(rhs.axes[j] for j in extra)
+    check_unique_axis_names(out_axes)
+
+    # Bring both operands to the output layout, with size-1 placeholders, so `jnp.kron` multiplies position-wise.
+    lhs_raw = jnp.reshape(lhs.array, lhs.array.shape + (1,) * len(extra))
+    order = [rhs_of[i] for i in range(lhs.ndim) if i in rhs_of] + list(extra)
+    rhs_raw = jnp.transpose(rhs.array, order)
+    rhs_shape = tuple(rhs.axes[rhs_of[i]].size if i in rhs_of else 1 for i in range(lhs.ndim))
+    rhs_raw = jnp.reshape(rhs_raw, rhs_shape + tuple(rhs.axes[j].size for j in extra))
+
+    return constructors.array(jnp.kron(lhs_raw, rhs_raw), out_axes)
 
 
 _Node = tuple[int, int]  # (operand index, axis position within that operand)

@@ -1,16 +1,24 @@
 from collections.abc import Callable
 
+import jax
 import jax.numpy as jnp
 from jax.typing import DTypeLike
 
-from ainmax._src.axis import AxisSelection, AxisSelector
-from ainmax._src.axis_util import axis_indices, axis_selection_to_tuple, remove_axes
+from ainmax._src.axis import Axis, AxisLike, AxisSelection, AxisSelector
+from ainmax._src.axis_util import (
+    axis_indices,
+    axis_selection_to_tuple,
+    check_unique_axis_names,
+    match_axes,
+    remove_axes,
+)
 from ainmax._src.feidhm import constructors, creation, operations, util
 from ainmax._src.sharding import ShardingLike
 from ainmax._src.typing import NamedArray, NamedArrayLike, ScalarLike
 
 
 py_any = any
+py_min = min
 
 
 def wrap_axiswise_call(fn: Callable, single_axis_only: bool = False) -> Callable:
@@ -949,6 +957,54 @@ def nancumprod(array: NamedArrayLike, axis: AxisSelector, dtype: DTypeLike | Non
     return wrap_axiswise_call(jnp.nancumprod, single_axis_only=True)(array, axis, dtype=dtype)
 
 
+def _lax_cumulative(fn: Callable, name: str, array: NamedArrayLike, axis: AxisSelector, reverse: bool) -> NamedArray:
+    named = util.ensure_named(name, array)
+    idx = util.require_axis_index(name, named.axes, axis)
+    return constructors.array(fn(named.array, axis=idx, reverse=reverse), named.axes)
+
+
+def cumlogsumexp(array: NamedArrayLike, axis: AxisSelector, *, reverse: bool = False) -> NamedArray:
+    """Return the cumulative ``log(sum(exp(array)))`` along an axis, computed stably.
+
+    Args:
+        array: Input array, of a floating dtype.
+        axis: Axis along which to accumulate.
+        reverse: Accumulate from the end of the axis instead of the start.
+
+    Returns:
+        A ``NamedArray`` with the axes of ``array``.
+    """
+    return _lax_cumulative(jax.lax.cumlogsumexp, "cumlogsumexp", array, axis, reverse)
+
+
+def cummax(array: NamedArrayLike, axis: AxisSelector, *, reverse: bool = False) -> NamedArray:
+    """Return the cumulative maximum along an axis.
+
+    Args:
+        array: Input array.
+        axis: Axis along which to accumulate.
+        reverse: Accumulate from the end of the axis instead of the start.
+
+    Returns:
+        A ``NamedArray`` with the axes of ``array``.
+    """
+    return _lax_cumulative(jax.lax.cummax, "cummax", array, axis, reverse)
+
+
+def cummin(array: NamedArrayLike, axis: AxisSelector, *, reverse: bool = False) -> NamedArray:
+    """Return the cumulative minimum along an axis.
+
+    Args:
+        array: Input array.
+        axis: Axis along which to accumulate.
+        reverse: Accumulate from the end of the axis instead of the start.
+
+    Returns:
+        A ``NamedArray`` with the axes of ``array``.
+    """
+    return _lax_cumulative(jax.lax.cummin, "cummin", array, axis, reverse)
+
+
 def sort(
     array: NamedArrayLike,
     axis: AxisSelection | None = None,
@@ -1122,3 +1178,259 @@ def minmax(
     return wrap_reduction_call(jnp.minmax, supports_initial=True, supports_where=True)(
         a, axis, keepdims=keepdims, initial=initial, where=where
     )
+
+
+# Covariance and correlation
+
+
+def _observation_weights(fn_name: str, weights: NamedArrayLike | None, obs: Axis, param: str):
+    if weights is None:
+        return None
+    weights = util.ensure_named(fn_name, weights)
+    if weights.ndim != 1 or weights.axes[0].size != obs.size:
+        raise ValueError(f"{fn_name}: `{param}` must be 1-D with one entry per observation, got axes {weights.axes}")
+    if weights.axes[0].name is not None and obs.name is not None and weights.axes[0].name != obs.name:
+        raise ValueError(
+            f"{fn_name}: `{param}` is along {weights.axes[0].name!r}, not the observation axis {obs.name!r}"
+        )
+    return weights.array
+
+
+def _covariance_like(
+    fn_name: str,
+    fn: Callable,
+    m: NamedArrayLike,
+    axis: AxisSelector,
+    variables: AxisSelector | None,
+    out_axis: AxisLike | None,
+) -> NamedArray:
+    """Apply a 2-D ``(variables, observations)`` routine such as ``jnp.cov`` to every batch of ``m``."""
+    m = util.ensure_named(fn_name, m)
+    obs_idx = util.require_axis_index(fn_name, m.axes, axis)
+    var_idx = None if variables is None else util.require_axis_index(fn_name, m.axes, variables, "variables")
+    if var_idx == obs_idx:
+        raise ValueError(f"{fn_name}: `axis` and `variables` select the same axis {m.axes[obs_idx].label!r}")
+
+    batch = tuple(i for i in range(m.ndim) if i not in (obs_idx, var_idx))
+    raw = m.array
+    if var_idx is None:
+        raw = jnp.expand_dims(jnp.transpose(raw, (*batch, obs_idx)), -2)
+        n_vars = 1
+    else:
+        raw = jnp.transpose(raw, (*batch, var_idx, obs_idx))
+        n_vars = m.axes[var_idx].size
+
+    def run(x):  # `jnp.cov`/`jnp.corrcoef` squeeze size-1 results, so restore `(n_vars, n_vars)`
+        return jnp.reshape(fn(x), (n_vars, n_vars))
+
+    for _ in batch:
+        run = jax.vmap(run)
+    result = run(raw)
+
+    batch_axes = tuple(m.axes[i] for i in batch)
+    if var_idx is None:
+        return constructors.array(result[..., 0, 0], batch_axes)
+    out_ax = util.resolve_new_axis(out_axis, n_vars, fn_name, "out_axis")
+    out_axes = (*batch_axes, m.axes[var_idx], out_ax)
+    check_unique_axis_names(out_axes)
+    return constructors.array(result, out_axes)
+
+
+def cov(
+    m: NamedArrayLike,
+    axis: AxisSelector,
+    variables: AxisSelector | None = None,
+    *,
+    out_axis: AxisLike | None = None,
+    bias: bool = False,
+    ddof: int | None = None,
+    fweights: NamedArrayLike | None = None,
+    aweights: NamedArrayLike | None = None,
+) -> NamedArray:
+    """Estimate the covariance matrix of the variables in ``m``.
+
+    ``axis`` holds the observations and ``variables`` the variables. Every other axis is a batch axis: a separate
+    covariance matrix is computed for each of its entries.
+
+    Args:
+        m: Observations of the variables.
+        axis: The observation axis.
+        variables: The variable axis, or ``None`` if ``m`` holds a single variable (then the variance is returned).
+        out_axis: The second variable axis of the result, which has the size of ``variables``: ``None`` for an
+            anonymous axis, a name, or an ``Axis``. It must not repeat the name of ``variables``.
+        bias, ddof: As in ``jax.numpy.cov``.
+        fweights: Optional 1-D integer frequency weights, one per observation.
+        aweights: Optional 1-D observation weights, one per observation.
+
+    Returns:
+        A ``NamedArray`` with the batch axes (in input order), then ``variables``, then ``out_axis``; without
+        ``variables``, just the batch axes.
+    """
+    named = util.ensure_named("cov", m)
+    obs = named.axes[util.require_axis_index("cov", named.axes, axis)]
+    fw = _observation_weights("cov", fweights, obs, "fweights")
+    aw = _observation_weights("cov", aweights, obs, "aweights")
+
+    def fn(x):
+        return jnp.cov(x, rowvar=True, bias=bias, ddof=ddof, fweights=fw, aweights=aw)
+
+    return _covariance_like("cov", fn, named, axis, variables, out_axis)
+
+
+def corrcoef(
+    m: NamedArrayLike,
+    axis: AxisSelector,
+    variables: AxisSelector | None = None,
+    *,
+    out_axis: AxisLike | None = None,
+) -> NamedArray:
+    """Pearson correlation coefficients of the variables in ``m``.
+
+    Axes are handled as in :func:`cov`: ``axis`` holds the observations, ``variables`` the variables, and every other
+    axis is a batch axis.
+
+    Args:
+        m: Observations of the variables.
+        axis: The observation axis.
+        variables: The variable axis, or ``None`` if ``m`` holds a single variable.
+        out_axis: The second variable axis of the result, as in :func:`cov`.
+
+    Returns:
+        A ``NamedArray`` with the batch axes, then ``variables``, then ``out_axis``; without ``variables``, just the
+        batch axes.
+    """
+    return _covariance_like("corrcoef", lambda x: jnp.corrcoef(x, rowvar=True), m, axis, variables, out_axis)
+
+
+# Segment reductions
+
+
+def _segment_reduction(
+    fn: Callable,
+    fn_name: str,
+    data: NamedArrayLike,
+    segment_ids: NamedArrayLike,
+    segments: Axis | int,
+    indices_are_sorted: bool,
+    unique_indices: bool,
+    mode: str | None,
+) -> NamedArray:
+    data, segment_ids = util.ensure_named(fn_name, data, segment_ids)
+    if segment_ids.ndim == 0:
+        raise ValueError(f"{fn_name}: `segment_ids` must have at least one axis")
+    if not jnp.issubdtype(segment_ids.dtype, jnp.integer):
+        raise TypeError(f"{fn_name}: `segment_ids` must be integers, got {segment_ids.dtype}")
+    segment_axis = Axis(segments) if isinstance(segments, int) and not isinstance(segments, bool) else segments
+    if not isinstance(segment_axis, Axis):
+        raise TypeError(f"{fn_name}: `segments` must be an int or an Axis, got {type(segments).__name__}")
+
+    matched = match_axes(segment_ids.axes, data.axes, allow_positional_fallback=True)
+    if matched.unmatched_source:
+        missing = [segment_ids.axes[i] for i in matched.unmatched_source]
+        raise ValueError(f"{fn_name}: `segment_ids` axes {missing} not found in data axes {data.axes}")
+    positions = [m.target for m in sorted(matched.matches)]  # data position of each `segment_ids` axis, in order
+    for i, p in enumerate(positions):
+        if segment_ids.axes[i].size != data.axes[p].size:
+            raise ValueError(
+                f"{fn_name}: `segment_ids` axis {segment_ids.axes[i]} does not match data axis {data.axes[p]}"
+            )
+
+    rest = [i for i in range(data.ndim) if i not in positions]
+    # `jax.ops.segment_*` take 1-D ids, so flatten the segmented axes (in `segment_ids` order) into one.
+    raw = jnp.transpose(data.array, (*positions, *rest))
+    raw = jnp.reshape(raw, (segment_ids.size, *raw.shape[len(positions) :]))
+    result = fn(
+        raw,
+        jnp.reshape(segment_ids.array, (-1,)),
+        num_segments=segment_axis.size,
+        indices_are_sorted=indices_are_sorted,
+        unique_indices=unique_indices,
+        mode=mode,
+    )
+
+    insert_at = py_min(positions)  # the segment axis takes the place of the first segmented axis
+    out_axes = tuple(data.axes[i] for i in rest)
+    out_axes = out_axes[:insert_at] + (segment_axis,) + out_axes[insert_at:]
+    check_unique_axis_names(out_axes)
+    return constructors.array(jnp.moveaxis(result, 0, insert_at), out_axes)
+
+
+def _segment_docstring(what: str, empty: str) -> str:
+    return f"""Compute the {what} of ``data`` within each segment.
+
+    ``segment_ids`` assigns a segment to every position along one or more axes of ``data`` (matched by name, or
+    positionally among anonymous axes). Those axes are replaced by a single segment axis, placed where the first of
+    them was; all other axes are kept in order.
+
+    Args:
+        data: Values to reduce.
+        segment_ids: Integer segment index for each position along the segmented axes. Indices outside
+            ``[0, segments)`` are dropped.
+        segments: The segment axis of the result, or its size (giving an anonymous axis). Must be static.
+        indices_are_sorted, unique_indices, mode: As in ``jax.ops.segment_sum``.
+
+    Returns:
+        A ``NamedArray`` with the segment axis in place of the segmented axes. Empty segments hold {empty}.
+    """
+
+
+def segment_sum(
+    data: NamedArrayLike,
+    segment_ids: NamedArrayLike,
+    segments: Axis | int,
+    *,
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    mode: str | None = None,
+) -> NamedArray:
+    return _segment_reduction(
+        jax.ops.segment_sum, "segment_sum", data, segment_ids, segments, indices_are_sorted, unique_indices, mode
+    )
+
+
+def segment_prod(
+    data: NamedArrayLike,
+    segment_ids: NamedArrayLike,
+    segments: Axis | int,
+    *,
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    mode: str | None = None,
+) -> NamedArray:
+    return _segment_reduction(
+        jax.ops.segment_prod, "segment_prod", data, segment_ids, segments, indices_are_sorted, unique_indices, mode
+    )
+
+
+def segment_max(
+    data: NamedArrayLike,
+    segment_ids: NamedArrayLike,
+    segments: Axis | int,
+    *,
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    mode: str | None = None,
+) -> NamedArray:
+    return _segment_reduction(
+        jax.ops.segment_max, "segment_max", data, segment_ids, segments, indices_are_sorted, unique_indices, mode
+    )
+
+
+def segment_min(
+    data: NamedArrayLike,
+    segment_ids: NamedArrayLike,
+    segments: Axis | int,
+    *,
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    mode: str | None = None,
+) -> NamedArray:
+    return _segment_reduction(
+        jax.ops.segment_min, "segment_min", data, segment_ids, segments, indices_are_sorted, unique_indices, mode
+    )
+
+
+segment_sum.__doc__ = _segment_docstring("sum", "0")
+segment_prod.__doc__ = _segment_docstring("product", "1")
+segment_max.__doc__ = _segment_docstring("maximum", "the dtype's lowest value (``-inf`` for floats)")
+segment_min.__doc__ = _segment_docstring("minimum", "the dtype's highest value (``inf`` for floats)")
