@@ -42,6 +42,8 @@ from ainmax._src.feidhm.linalg import (
     sqrtm as sqrtm,
     svd as svd,
     svdvals as svdvals,
+    tensorinv as tensorinv,
+    tensorsolve as tensorsolve,
     toeplitz as toeplitz,
     vector_norm as vector_norm,
 )
@@ -91,6 +93,8 @@ __all__ = [
     "sqrtm",
     "svd",
     "svdvals",
+    "tensorinv",
+    "tensorsolve",
     "toeplitz",
     "vector_norm",
 ]
