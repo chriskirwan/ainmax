@@ -20,7 +20,7 @@ from ainmax._src.axis_util import (
     concatenate_axes,
 )
 from ainmax._src.feidhm import constructors, util
-from ainmax._src.sharding import resolve_sharding, ShardingLike
+from ainmax._src.sharding import inherited_sharding, resolve_sharding, ShardingLike
 from ainmax._src.typing import (
     DuckTypedNamedArray,
     NamedArray,
@@ -178,14 +178,17 @@ def zeros_like(
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
         out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
-            the sharding of the output array.
+            the sharding of the output array. If neither this nor ``device`` is given, the result is sharded like
+            ``prototype`` in JAX's explicit sharding mode (matching axes by name when ``shape`` is overridden).
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
     """
-    prototype = util.ensure_named("full_like", prototype)
+    prototype = util.ensure_named("zeros_like", prototype)
     dtype = prototype.dtype if dtype is None else dtype
     target_shape = axis_shape_to_tuple(prototype.axes if shape is None else shape)
+    if out_sharding is None and device is None:
+        out_sharding = inherited_sharding(prototype, target_shape)
 
     jax_sharding = resolve_sharding(target_shape, out_sharding, "zeros_like")
     jax_array = jnp.zeros_like(
@@ -212,16 +215,19 @@ def ones_like(
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
         out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
-            the sharding of the output array.
+            the sharding of the output array. If neither this nor ``device`` is given, the result is sharded like
+            ``prototype`` in JAX's explicit sharding mode (matching axes by name when ``shape`` is overridden).
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
     """
-    prototype = util.ensure_named("full_like", prototype)
+    prototype = util.ensure_named("ones_like", prototype)
     dtype = prototype.dtype if dtype is None else dtype
     target_shape = axis_shape_to_tuple(prototype.axes if shape is None else shape)
+    if out_sharding is None and device is None:
+        out_sharding = inherited_sharding(prototype, target_shape)
 
-    jax_sharding = resolve_sharding(target_shape, out_sharding, "zeros_like")
+    jax_sharding = resolve_sharding(target_shape, out_sharding, "ones_like")
     jax_array = jnp.ones_like(
         prototype, shape=axis_sizes(target_shape), dtype=dtype, device=device, out_sharding=jax_sharding
     )
@@ -246,7 +252,8 @@ def empty_like(
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
                     committed. This argument exists for compatibility with the :ref:`python-array-api`.
         out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
-            the sharding of the output array.
+            the sharding of the output array. If neither this nor ``device`` is given, the result is sharded like
+            ``prototype`` in JAX's explicit sharding mode (matching axes by name when ``shape`` is overridden).
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -254,9 +261,11 @@ def empty_like(
     if device is not None and out_sharding is not None:
         raise ValueError(f"Only one of `device` or `out_sharding` can be set. Got {device} and {out_sharding}")
 
-    prototype = util.ensure_named("full_like", prototype)
+    prototype = util.ensure_named("empty_like", prototype)
     dtype = prototype.dtype if dtype is None else dtype
     target_shape = axis_shape_to_tuple(prototype.axes if shape is None else shape)
+    if out_sharding is None and device is None:
+        out_sharding = inherited_sharding(prototype, target_shape)
 
     jax_array = jnp.empty_like(prototype, shape=axis_sizes(target_shape), dtype=dtype, device=device)
 
@@ -282,7 +291,8 @@ def full_like(
         device: Optional :class:`~jax.Device` or :class:`~jax.sharding.Sharding` to which the created array will be
             committed. This argument exists for compatibility with the :ref:`python-array-api`.
         out_sharding: Optional :class:`~ainmax.sharding.PM`, :class:`~jax.P` or :class:`~jax.NamedSharding` specifying
-            the sharding of the output array.
+            the sharding of the output array. If neither this nor ``device`` is given, the result is sharded like
+            ``prototype`` in JAX's explicit sharding mode (matching axes by name when ``shape`` is overridden).
 
     Returns:
         A ``NamedArray`` of the specified shape and dtype, on the specified device if specified.
@@ -291,8 +301,10 @@ def full_like(
     prototype, fill_named = util.ensure_named("full_like", prototype, fill_value)
     dtype = prototype.dtype if dtype is None else dtype
     target_shape = axis_shape_to_tuple(prototype.axes if shape is None else shape)
+    if out_sharding is None and device is None:
+        out_sharding = inherited_sharding(prototype, target_shape)
 
-    jax_sharding = resolve_sharding(target_shape, out_sharding, "zeros_like")
+    jax_sharding = resolve_sharding(target_shape, out_sharding, "full_like")
     jax_array = jnp.full_like(
         prototype,
         fill_named.array,
