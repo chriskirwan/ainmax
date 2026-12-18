@@ -26,6 +26,7 @@ from ainmax._src.nn.activations import (
     swish as swish,
     tanh as tanh,
 )
+from ainmax._src.nn.attention import MultiheadAttention as MultiheadAttention
 from ainmax._src.nn.conv import Conv as Conv, ConvTranspose as ConvTranspose
 from ainmax._src.nn.dropout import Dropout as Dropout
 from ainmax._src.nn.embedding import Embedding as Embedding
@@ -57,6 +58,7 @@ from ainmax._src.nn.recurrent import (
     RNN as RNN,
     RNNCell as RNNCell,
 )
+from ainmax.nn import initializers as initializers
 
 
 __all__ = [
@@ -115,4 +117,6 @@ __all__ = [
     "RNN",
     "GRU",
     "LSTM",
+    "MultiheadAttention",
+    "initializers",
 ]
