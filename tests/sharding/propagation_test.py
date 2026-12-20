@@ -116,3 +116,16 @@ def test_common_sharding_rejects_shared_mesh_axis(mesh):
 
 def test_common_sharding_outside_mesh_is_none():
     assert common_sharding("f", axf.arange(L)) is None
+
+
+@pytest.mark.parametrize("exponent", [2, 3, -1, 0.5])
+def test_grad_of_scalar_power_keeps_sharding(mesh, exponent):
+    def loss(a):
+        return axf.sum(a**exponent).array
+
+    expected = jax.grad(loss)(axf.broadcast_to(axf.arange(L, dtype=jnp.float32) + 1, (B, L)))
+    with jax.set_mesh(mesh):
+        x = sharded((B, L), PM({"batch": "x"})) + 1
+        grads = jax.jit(jax.grad(loss))(x)
+    assert spec(grads) == P("x", None)
+    np.testing.assert_allclose(np.asarray(grads.array), np.asarray(expected.array), rtol=1e-6)

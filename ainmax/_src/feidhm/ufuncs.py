@@ -1479,8 +1479,29 @@ def not_equal(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
     return wrap_elementwise_binary_op(jnp.not_equal)(x, y)
 
 
+def _wrap_power(fn: Callable[..., Array]) -> Callable[..., NamedArray]:
+    """Like `wrap_elementwise_binary_op`, but a scalar second argument reaches ``fn`` as a scalar.
+
+    JAX evaluates ``x ** n`` for a concrete integer scalar ``n`` by repeated multiplication, with a derivative of the
+    same form. Broadcasting ``n`` to the axes of ``x`` first would hide that it is one, and select the general power
+    function.
+    """
+
+    @wraps(fn)
+    def wrapped(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
+        exponent = y.array if isinstance(y, NamedArray) else y
+        if jnp.ndim(exponent) > 0:
+            return wrap_elementwise_binary_op(fn)(x, y)
+        x, _ = util.ensure_named("wrap_power", x, y)
+        return constructors.array(fn(x.array, exponent), x.axes)
+
+    return wrapped
+
+
 def pow(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
     """Raise each first-operand element to the power of the second.
+
+    As in JAX, a concrete integer scalar ``y`` is evaluated by repeated multiplication.
 
     Args:
         x: Base array or scalar.
@@ -1489,7 +1510,7 @@ def pow(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
     Returns:
         A ``NamedArray`` containing ``x ** y``, broadcast to the common axes of ``x`` and ``y``.
     """
-    return wrap_elementwise_binary_op(jnp.pow)(x, y)
+    return _wrap_power(jnp.pow)(x, y)
 
 
 def power(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
@@ -1502,7 +1523,7 @@ def power(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
     Returns:
         A ``NamedArray`` containing the result of :func:`pow`, broadcast to the common axes of ``x`` and ``y``.
     """
-    return wrap_elementwise_binary_op(jnp.power)(x, y)
+    return _wrap_power(jnp.power)(x, y)
 
 
 def remainder(x: NamedArrayLike, y: NamedArrayLike, /) -> NamedArray:
