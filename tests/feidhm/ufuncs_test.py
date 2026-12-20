@@ -1,3 +1,4 @@
+import operator
 from dataclasses import dataclass, field
 
 import jax
@@ -151,6 +152,31 @@ def test_binary_grad(record: UfuncRecord) -> None:
         return lynqx_fn(array(a, x.axes), array(b, y.axes)).array.sum()
 
     jtu.check_grads(f, (x.array, y.array), order=1, modes=["rev"])
+
+
+@pytest.mark.parametrize("op", [ufuncs.pow, ufuncs.power, operator.pow], ids=["pow", "power", "operator"])
+@pytest.mark.parametrize("exponent", [2, -1, 0, 0.5, jnp.int32(3), array(2, ())], ids=str)
+def test_power_passes_scalar_exponents_to_jax(op, exponent) -> None:
+    """A scalar exponent must not be broadcast: JAX treats concrete integer scalars specially."""
+    x = random.uniform(jax.random.key(3), (Axis(3, "batch"), Axis(4, "x")), minval=0.5, maxval=3.0)
+    raw = getattr(exponent, "array", exponent)
+
+    got, want = op(x, exponent), x.array**raw
+    assert got.axes == x.axes and got.dtype == want.dtype
+    np.testing.assert_array_equal(got.array, want)
+    assert str(jax.make_jaxpr(lambda a: op(array(a, x.axes), exponent).array)(x.array)) == str(
+        jax.make_jaxpr(lambda a: a**raw)(x.array)
+    )
+
+
+def test_power_broadcasts_array_exponents_and_scalar_bases() -> None:
+    batch, x_axis = Axis(3, "batch"), Axis(4, "x")
+    x = random.uniform(jax.random.key(3), (batch, x_axis), minval=0.5, maxval=3.0)
+    n = arange(batch)
+    got = x**n
+    assert got.axes == (batch, x_axis)
+    np.testing.assert_allclose(got.array, x.array ** n.array[:, None], rtol=1e-6)
+    np.testing.assert_allclose((2.0**x).array, 2.0**x.array, rtol=1e-6)
 
 
 def test_binary_broadcasts_over_missing_axis() -> None:
