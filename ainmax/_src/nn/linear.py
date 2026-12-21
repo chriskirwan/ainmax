@@ -5,13 +5,13 @@ import equinox as eqx
 from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis
+from ainmax._src.config import config
 from ainmax._src.feidhm import array, matmul, transpose
 from ainmax._src.hof import fold, vmap
 from ainmax._src.nn.activations import identity, relu
 from ainmax._src.nn.misc import default_rand_init
 from ainmax._src.random import PRNGKey, split
 from ainmax._src.typing import NamedArray
-from ainmax._src.util import default_floating_dtype
 
 
 class Linear(eqx.Module):
@@ -39,7 +39,7 @@ class Linear(eqx.Module):
             use_bias: Whether to include a learned output bias.
             dtype: Parameter dtype, defaulting to the configured floating dtype.
         """
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         w_key, b_key = split(key)
 
         self.in_features = in_features
@@ -76,7 +76,7 @@ class Bilinear(eqx.Module):
         use_bias: bool = True,
         dtype: DTypeLike | None = None,
     ):
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         w_key, b_key = split(key)
 
         self.left_in_features = left_in_features
@@ -182,7 +182,7 @@ class MLP(eqx.Module):
         if depth > 0 and hidden_features < 1:
             raise ValueError(f"`hidden_features` must be positive, got {hidden_features}")
 
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         keys = split(key, depth + 1)
 
         self.lead_activation = lead_activation

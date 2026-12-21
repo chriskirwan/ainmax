@@ -19,6 +19,7 @@ from ainmax._src.axis_util import (
     check_unique_axis_names,
     concatenate_axes,
 )
+from ainmax._src.config import config
 from ainmax._src.feidhm import constructors, util
 from ainmax._src.sharding import inherited_sharding, resolve_sharding, ShardingLike
 from ainmax._src.typing import (
@@ -26,7 +27,6 @@ from ainmax._src.typing import (
     NamedArray,
     NamedArrayLike,
 )
-from ainmax._src.util import default_floating_dtype
 
 
 def zeros(
@@ -705,7 +705,7 @@ def delta(
     eyes = [i1 == i2 for i1, i2 in zip(iotas[:-1], iotas[1:])]
     result = reduce(operator.and_, eyes)
 
-    new_dtype = default_floating_dtype().floating if dtype is None else dtype
+    new_dtype = config.floating_dtype if dtype is None else dtype
     casted_result = eqx.tree_at(lambda m: m.array, result, replace_fn=lambda x: jnp.astype(x, new_dtype))
     from ainmax._src.feidhm.operations import broadcast_to
 

@@ -10,15 +10,11 @@ from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisSelector
 from ainmax._src.axis_util import axis_index
+from ainmax._src.config import config
 from ainmax._src.feidhm import ensure_named
 from ainmax._src.random import normal, PRNGKey
 from ainmax._src.typing import NamedArray, NamedArrayLike
-from ainmax._src.util import default_floating_dtype
 from ainmax.feidhm import array, broadcast_to, dot, linalg, take, transpose, where
-
-
-def _default_dtype():
-    return default_floating_dtype().floating
 
 
 class Embedding(eqx.Module):
@@ -89,7 +85,7 @@ class Embedding(eqx.Module):
         if weight is None:
             if key is None:
                 raise ValueError(f"{name}: a PRNG `key` is required when `weight` is not given")
-            dtype = _default_dtype() if dtype is None else dtype
+            dtype = config.floating_dtype if dtype is None else dtype
             weight = (init or _normal_init)(key, (vocab_axis, embed_axis), dtype)
             if padding_idx is not None:
                 weight = weight.at[{vocab_axis.name: padding_idx}].set(0)
@@ -192,7 +188,7 @@ class RotaryPositionalEmbedding(eqx.Module):
     ntk_alpha: float = eqx.field(static=True, default=1.0)
     inv_freq: tuple[float, ...] | None = eqx.field(static=True, default=None)
     attention_factor: float = eqx.field(static=True, default=1.0)
-    dtype: Any = eqx.field(static=True, default_factory=_default_dtype)
+    dtype: Any = eqx.field(static=True, default_factory=lambda: config.floating_dtype)
 
     def __init__(
         self,
@@ -235,7 +231,7 @@ class RotaryPositionalEmbedding(eqx.Module):
         self.ntk_alpha = float(ntk_alpha)
         self.inv_freq = inv_freq
         self.attention_factor = float(attention_factor)
-        self.dtype = _default_dtype() if dtype is None else dtype
+        self.dtype = config.floating_dtype if dtype is None else dtype
 
     def _inv_freq(self, rot: int) -> jax.Array:
         if self.inv_freq is not None:

@@ -7,9 +7,9 @@ import jax.numpy as jnp
 from ainmax._src.array import NamedArrayImpl
 from ainmax._src.axis import Axis, AxisLike, AxisSelector
 from ainmax._src.axis_util import axis_index, match_axes
+from ainmax._src.config import config
 from ainmax._src.filters import is_named_array, is_scalar
 from ainmax._src.typing import NamedArray, NamedArrayLike
-from ainmax._src.util import default_floating_dtype
 
 
 T = TypeVar("T")
@@ -203,7 +203,7 @@ def promote_dtypes_inexact(*args: NamedArrayLike) -> list[NamedArray]:
     common_type = jnp.result_type(*(n.array for n in named_args))
 
     if not jnp.issubdtype(common_type, jnp.inexact):
-        target_dtype = default_floating_dtype().floating
+        target_dtype = config.floating_dtype
     else:
         target_dtype = common_type
 
