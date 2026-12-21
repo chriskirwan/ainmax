@@ -109,6 +109,23 @@ def test_x64_update_is_visible_to_jax():
     assert jax.config.jax_enable_x64 is True
 
 
+def test_default_dtypes_follow_x64():
+    with ainmax.enable_x64(False):
+        assert ainmax.config.floating_dtype == jnp.float32
+        assert ainmax.config.complex_dtype == jnp.complex64
+        with ainmax.enable_x64(True):
+            assert ainmax.config.floating_dtype == jnp.float64
+            assert ainmax.config.complex_dtype == jnp.complex128
+        assert ainmax.config.floating_dtype == jnp.float32
+
+
+@pytest.mark.parametrize("name", ["floating_dtype", "complex_dtype"])
+def test_default_dtypes_are_read_only(name):
+    with pytest.raises(AttributeError, match="read-only"):
+        setattr(ainmax.config, name, jnp.float32)
+    assert name not in ainmax.config.values()
+
+
 def test_override_multiple_options():
     with ainmax.config.override(enable_x64=True, short_arrays=False):
         assert ainmax.config.enable_x64 is True

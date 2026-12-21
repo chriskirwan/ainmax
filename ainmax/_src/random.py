@@ -9,10 +9,10 @@ from jaxtyping import Key
 
 from ainmax._src.axis import AxisSelection, AxisSelector, AxisShape
 from ainmax._src.axis_util import axis_indices, axis_shape_to_tuple, axis_sizes, remove_axes
+from ainmax._src.config import config
 from ainmax._src.feidhm import array, broadcast_shapes, broadcast_to, ensure_named, ensure_named_tuple, transpose
 from ainmax._src.sharding import resolve_sharding, ShardingLike
 from ainmax._src.typing import NamedArray, NamedArrayLike
-from ainmax._src.util import default_floating_dtype
 
 
 PRNGKey = Key[Array, ""]
@@ -66,7 +66,7 @@ def _event_batch(x, event_axis, shape):
 
 def _complex_dtype(dtype):
     if dtype is None:
-        dtype = default_floating_dtype().complex
+        dtype = config.complex_dtype
     if not jnp.issubdtype(dtype, jnp.complexfloating):
         raise ValueError("Must be a complex datatype")
     return dtype

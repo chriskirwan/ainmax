@@ -6,13 +6,13 @@ from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisSelector
 from ainmax._src.axis_util import axis_index
+from ainmax._src.config import config
 from ainmax._src.feidhm.operations import rename, transpose
 from ainmax._src.feidhm.tensor_contractions import tensordot
 from ainmax._src.feidhm.util import ensure_named
 from ainmax._src.nn.misc import default_rand_init, dot_product_attention
 from ainmax._src.random import PRNGKey, split
 from ainmax._src.typing import NamedArray, NamedArrayLike
-from ainmax._src.util import default_floating_dtype
 
 
 _KEY_PREFIX = "_mha_key_"  # private name for the key sequence axis in self-attention
@@ -127,7 +127,7 @@ class MultiheadAttention(eqx.Module):
                 f"{head_feature_axis!r} must be distinct and differ from the feature axes {features}"
             )
 
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         self.query_features, self.key_features = query_features, key_features
         self.value_features, self.output_features = value_features, output_features
         self.head_axis = h = Axis(num_heads, head_axis)

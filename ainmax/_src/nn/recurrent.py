@@ -6,6 +6,7 @@ from jax.typing import DTypeLike
 
 from ainmax._src.axis import Axis, AxisSelector, AxisShape
 from ainmax._src.axis_util import axis_shape_to_tuple, remove_axes
+from ainmax._src.config import config
 from ainmax._src.feidhm import array, matmul, transpose
 from ainmax._src.feidhm.creation import zeros
 from ainmax._src.feidhm.operations import split as ax_split
@@ -15,7 +16,6 @@ from ainmax._src.nn.misc import default_rand_init
 from ainmax._src.random import PRNGKey, split as prng_split
 from ainmax._src.tree import align_like
 from ainmax._src.typing import NamedArray
-from ainmax._src.util import default_floating_dtype
 
 
 GATED_AXIS = "gated"  # private name of the (stacked) gate axis on cell weights
@@ -49,7 +49,7 @@ class GRUCell(eqx.Module):
             use_bias: Whether to include input and hidden biases.
             dtype: Parameter dtype, defaulting to the configured floating dtype.
         """
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         ih_key, hh_key, bih_key, bhh_key = prng_split(key, 4)
 
         lim = math.sqrt(1 / hidden_axis.size)
@@ -113,7 +113,7 @@ class LSTMCell(eqx.Module):
             use_bias: Whether to include a learned gate bias.
             dtype: Parameter dtype, defaulting to the configured floating dtype.
         """
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         ih_key, hh_key, b_key = prng_split(key, 3)
 
         lim = math.sqrt(1 / hidden_axis.size)
@@ -175,7 +175,7 @@ class RNNCell(eqx.Module):
             nonlinearity: Elementwise activation applied to the pre-activation.
             dtype: Parameter dtype, defaulting to the configured floating dtype.
         """
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
         ih_key, hh_key, bih_key, bhh_key = prng_split(key, 4)
 
         lim = math.sqrt(1 / hidden_axis.size)

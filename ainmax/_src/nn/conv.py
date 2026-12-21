@@ -17,11 +17,11 @@ from ainmax._src.axis_util import (
     make_axes,
     resolve_axes,
 )
+from ainmax._src.config import config
 from ainmax._src.feidhm import array, broadcast_to, pad
 from ainmax._src.nn.misc import default_rand_init
 from ainmax._src.random import PRNGKey, split
 from ainmax._src.typing import NamedArray
-from ainmax._src.util import default_floating_dtype
 
 
 type KernelParam[T] = T | Sequence[T] | Mapping[AxisLike, T]
@@ -190,7 +190,7 @@ class Conv(Convolution):
         self.padding_mode = padding_mode
         self.groups = groups
 
-        dtype = default_floating_dtype().floating if dtype is None else dtype
+        dtype = config.floating_dtype if dtype is None else dtype
 
         grouped_in_channel = Axis(in_channel.size // groups, in_channel.name)
         lim = 1 / sqrt(grouped_in_channel.size * prod(self.kernel_size))
