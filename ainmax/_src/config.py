@@ -5,6 +5,8 @@ from collections.abc import Callable, Generator
 from typing import Any, Final, Protocol
 
 import jax
+import jax.numpy as jnp
+from jax.typing import DTypeLike
 
 
 _UNSET: Final = object()
@@ -146,6 +148,8 @@ class Config:
 
     def __setattr__(self, name: str, value: Any) -> None:
         # Unknown names raise instead of silently creating an attribute, so typos are caught.
+        if isinstance(getattr(type(self), name, None), property):
+            raise AttributeError(f"ainmax config attribute {name!r} is derived from other options and is read-only.")
         self._state(name).set(value)
 
     def update(self, name: str, value: Any) -> None:
@@ -179,6 +183,17 @@ class AinmaxConfig(Config):
     default_matmul_precision: str | None
     numpy_dtype_promotion: str
     debug_nans: bool
+
+    # Derived from `enable_x64` on every access (so contexts are respected); not options, hence absent from `values()`.
+    @property
+    def floating_dtype(self) -> DTypeLike:
+        """Default real dtype: float64 if `enable_x64`, else float32. Read-only."""
+        return jnp.float64 if self.enable_x64 else jnp.float32
+
+    @property
+    def complex_dtype(self) -> DTypeLike:
+        """Default complex dtype: complex128 if `enable_x64`, else complex64. Read-only."""
+        return jnp.complex128 if self.enable_x64 else jnp.complex64
 
 
 short_arrays: Final = LocalState[bool](
