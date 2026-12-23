@@ -7,6 +7,7 @@ import equinox as eqx
 import jax.sharding
 import jax.tree
 from jax import P, shard_map as jax_shard_map
+from jax.api_util import flatten_axes
 
 from ainmax._src.array import NamedArrayImpl
 from ainmax._src.axis import Axis
@@ -156,20 +157,22 @@ def shard_map(
             out_flat, out_treedef = jax.tree.flatten(out_named, is_leaf=is_named_array)
             captured["treedef"] = out_treedef
             captured["axes"] = [x.axes if is_named_array(x) else None for x in out_flat]
-            return [x.array if is_named_array(x) else x for x in out_flat]
+            # keep the structure of the output, so that `out_specs` can be a prefix of it as in `jax.shard_map`
+            return jax.tree.unflatten(out_treedef, [x.array if is_named_array(x) else x for x in out_flat])
 
         if needs_pm_discovery:
             discovery = jax_shard_map(
                 inner, mesh=mesh, in_specs=(in_specs_tree,), out_specs=P(), axis_names=axis_names, check_vma=False
             )
-            local_shapes = jax.eval_shape(discovery, arrays)
+            shapes = jax.eval_shape(discovery, arrays)  # traces `inner`, which fills `captured`
+            local_shapes = captured["treedef"].flatten_up_to(shapes)
             meta = [
                 NamedArrayImpl(s, axes) if axes is not None else s
                 for s, axes in zip(local_shapes, captured["axes"], strict=True)
             ]
             meta_tree = jax.tree.unflatten(captured["treedef"], meta)
             _, out_specs_flat, _ = util.flatten_pytree_shardings("shard_map", meta_tree, out_specs)
-            resolved_out_specs = list(out_specs_flat)
+            resolved_out_specs = jax.tree.unflatten(captured["treedef"], out_specs_flat)
         else:
             resolved_out_specs = out_specs
 
@@ -181,18 +184,15 @@ def shard_map(
             axis_names=axis_names,
             check_vma=check_vma,
         )
-        raw_out = mapped(arrays)
-
+        out_tree = mapped(arrays)  # traces `inner`, which fills `captured`
         out_treedef, out_axes = captured["treedef"], captured["axes"]
-        if needs_pm_discovery:
-            flat_out_specs = resolved_out_specs
-        else:
-            meta = [
-                NamedArrayImpl(arr, axes) if axes is not None else arr
-                for arr, axes in zip(raw_out, out_axes, strict=True)
-            ]
-            meta_tree = jax.tree.unflatten(out_treedef, meta)
-            _, flat_out_specs, _ = util.flatten_pytree_shardings("shard_map", meta_tree, out_specs)
+        raw_out = out_treedef.flatten_up_to(out_tree)
+        # The specs are positional here, so they need no axes to resolve: spread the prefix over the output leaves.
+        flat_out_specs = (
+            out_treedef.flatten_up_to(resolved_out_specs)
+            if needs_pm_discovery
+            else flatten_axes("shard_map out_specs", out_treedef, out_specs)
+        )
         rebuilt = [
             NamedArrayImpl(arr, _resize_axes(axes, spec, sizes, "global")) if axes is not None else arr
             for arr, axes, spec in zip(raw_out, out_axes, flat_out_specs, strict=True)
