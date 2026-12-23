@@ -3,6 +3,7 @@ from math import prod, sqrt
 from typing import Any, Literal
 
 import equinox as eqx
+import jax
 import jax.lax as lax
 import jax.numpy as jnp
 from jax.typing import DTypeLike
@@ -21,6 +22,7 @@ from ainmax._src.config import config
 from ainmax._src.feidhm import array, broadcast_to, pad
 from ainmax._src.nn.misc import default_rand_init
 from ainmax._src.random import PRNGKey, split
+from ainmax._src.sharding.util import named_mesh_axes, shape_dtype_struct
 from ainmax._src.typing import NamedArray
 
 
@@ -60,6 +62,31 @@ class Convolution(eqx.Module):
                 f"{type(self).__name__} expected channel axis {self.in_channel.name} of size "
                 f"{self.in_channel.size}, got size {channel.size}"
             )
+
+    def _partitioned(self, apply: Callable[[NamedArray], NamedArray], x: NamedArray) -> NamedArray:
+        """``apply(x)``, letting XLA partition it when a spatial axis of `x` is sharded over explicit mesh axes.
+
+        Padding grows a spatial axis and a convolution may shrink it, so intermediates and outputs need not divide
+        evenly over the mesh axes that shard it, which explicit sharding rejects. In `Auto` mode XLA partitions the
+        padding and the convolution itself, exchanging halos between neighbouring shards. Each output axis is
+        sharded like the input axis of the same name when its size divides evenly, and is replicated otherwise.
+        """
+        mesh_axes = named_mesh_axes(x)
+        if not any(name in mesh_axes for name in self.spatial_axes):
+            return apply(x)
+
+        mesh = jax.sharding.get_abstract_mesh()
+        out_axes = jax.eval_shape(apply, shape_dtype_struct(x)).axes
+
+        def entry(ax: Axis):
+            spec = mesh_axes.get(ax.name)
+            if spec is None:
+                return None
+            shards = prod(mesh.shape[name] for name in (spec if isinstance(spec, tuple) else (spec,)))
+            return spec if ax.size % shards == 0 else None
+
+        out_spec = jax.P(*(entry(ax) for ax in out_axes))
+        return jax.sharding.auto_axes(apply, out_sharding=out_spec)(x)
 
 
 def enforce_named_axes(axes: AxisSpec) -> tuple[str, ...]:
@@ -218,7 +245,9 @@ class Conv(Convolution):
     def __call__(self, x: NamedArray, *, key: PRNGKey | None = None):
         del key
         self.validate_input(x)
+        return self._partitioned(self._apply, x)
 
+    def _apply(self, x: NamedArray) -> NamedArray:
         x, lax_padding = self._pad_input(x)
 
         x_batched = x[None, ...]
@@ -364,7 +393,9 @@ class ConvTranspose(Convolution):
     def __call__(self, x: NamedArray, *, key: PRNGKey | None = None):
         del key
         self.validate_input(x)
+        return self._partitioned(self._apply, x)
 
+    def _apply(self, x: NamedArray) -> NamedArray:
         x, lax_padding = self._pad_input(x)
 
         x_batched = x[None, ...]
