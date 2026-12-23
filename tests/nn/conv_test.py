@@ -1,3 +1,5 @@
+from typing import Any
+
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -5,6 +7,7 @@ import numpy as np
 import pytest
 from ainmax import Axis, feidhm
 from ainmax._src.nn.conv import Conv, ConvTranspose, resolve_kernel_padding, resolve_kernel_param
+from jax.sharding import AxisType, NamedSharding, PartitionSpec as P
 
 
 def _named(values, *axes):
@@ -142,3 +145,45 @@ def test_transposed_convolution_validates_output_padding_and_unsupported_modes()
         ConvTranspose(*args, stride=2, output_padding=2)
     with pytest.raises(NotImplementedError, match="reflect"):
         ConvTranspose(*args, padding_mode="reflect")
+
+
+_SHARDED_LAYERS: dict[str, tuple[type[Conv] | type[ConvTranspose], dict[str, Any]]] = {
+    "circular": (Conv, {"padding": "same", "padding_mode": "circular"}),
+    "reflect": (Conv, {"padding": "same", "padding_mode": "reflect"}),
+    "replicate": (Conv, {"padding": "same", "padding_mode": "replicate"}),
+    "zeros-same": (Conv, {"padding": "same"}),
+    "zeros-valid": (Conv, {}),
+    "circular-stride": (Conv, {"stride": 2, "padding": "same", "padding_mode": "circular"}),
+    "transpose-circular": (ConvTranspose, {"padding": "same", "padding_mode": "circular"}),
+    "transpose-circular-stride": (ConvTranspose, {"stride": 2, "padding": "same", "padding_mode": "circular"}),
+}
+
+
+@pytest.fixture(scope="module")
+def explicit_mesh():
+    if len(jax.devices()) < 4:
+        pytest.skip("needs at least 4 simulated devices")
+    return jax.make_mesh((4,), ("d",), axis_types=(AxisType.Explicit,), devices=jax.devices()[:4])
+
+
+@pytest.mark.parametrize("name", list(_SHARDED_LAYERS))
+def test_convolution_on_a_sharded_spatial_axis_matches_unsharded(explicit_mesh, name):
+    cls, kwargs = _SHARDED_LAYERS[name]
+    width, height, channels, outputs = Axis(8, "width"), Axis(8, "height"), Axis(3, "channel"), Axis(5, "out")
+    layer = cls(jax.random.key(11), (width, height), channels, outputs, 3, **kwargs)
+    x = feidhm.array(jax.random.normal(jax.random.key(12), (8, 8, 3)), (width, height, channels))
+
+    def loss(layer, x):
+        return feidhm.sum(layer(x) ** 2).array
+
+    expected, expected_grad = layer(x), eqx.filter_grad(loss)(layer, x)
+    with jax.set_mesh(explicit_mesh):
+        xs = feidhm.array(jax.device_put(x.array, NamedSharding(explicit_mesh, P("d", None, None))), x.axes)
+        y = eqx.filter_jit(lambda layer, x: layer(x))(layer, xs)
+        grad = eqx.filter_jit(eqx.filter_grad(loss))(layer, xs)
+
+    assert y.axes == expected.axes
+    np.testing.assert_allclose(y.array, expected.array, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(grad.weight.array, expected_grad.weight.array, rtol=1e-4, atol=1e-4)
+    divisible = expected.axes[0].size % 4 == 0
+    assert jax.typeof(y.array).sharding.spec[0] == ("d" if divisible else None)
